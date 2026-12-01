@@ -15,7 +15,7 @@
 const HISTORY_KEY = "history:items";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
 const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v2";
-const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v2";
+const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v3";
 
 const MAX_HISTORY_ITEMS = 50;
 const MAX_IMAGES_PER_REQUEST = 6;
@@ -184,7 +184,7 @@ export function calculateFibonacciLevels(pivots) {
 // ---------------------------------------------------------------------------
 
 const MODEL_INCLUDE_RE = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)(.*)$/i;
-const MODEL_EXCLUDE_RE = /(omni|live|tts|image|audio|embedding|exp)/i;
+const MODEL_EXCLUDE_RE = /(omni|live|tts|image|audio|embedding|exp|customtools)/i;
 
 export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null, tier = "fast") {
   const candidates = [];
@@ -247,7 +247,12 @@ export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null, tie
 
   const ordered = [...new Set(candidates.map((c) => c.name))];
 
-  if (lastWorkingModel && ordered.includes(lastWorkingModel)) {
+  const validLast =
+    lastWorkingModel &&
+    ordered.includes(lastWorkingModel) &&
+    (tier !== "deep" || /-pro\b/i.test(lastWorkingModel));
+
+  if (validLast) {
     return [lastWorkingModel, ...ordered.filter((n) => n !== lastWorkingModel)];
   }
   return ordered;
