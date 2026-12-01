@@ -40,10 +40,12 @@ const state = {
   debugMode: false,
   debugLogs: [],
   ewScenarioRank: 1,
+  ewShowWaves: true,
   ewShowFibos: true,
   ewShowEma: true,
   ewChart: null,
   ewCandleSeries: null,
+  ewWaveLineSeries: null,
   ewEma20Series: null,
   ewEma50Series: null,
   ewPriceLines: [],
@@ -91,6 +93,7 @@ const el = {
   toggleLiveChartBtn: document.getElementById("toggleLiveChartBtn"),
   ewOverlayBar: document.getElementById("ewOverlayBar"),
   ewScenarioGroup: document.getElementById("ewScenarioGroup"),
+  ewShowWaves: document.getElementById("ewShowWaves"),
   ewShowFibos: document.getElementById("ewShowFibos"),
   ewShowEma: document.getElementById("ewShowEma"),
   ewLiveDistance: document.getElementById("ewLiveDistance"),
@@ -355,6 +358,9 @@ function loadSettings() {
     if (typeof parsed.debugMode === "boolean") {
       state.debugMode = parsed.debugMode;
     }
+    if (typeof parsed.ewShowWaves === "boolean") {
+      state.ewShowWaves = parsed.ewShowWaves;
+    }
     if (typeof parsed.ewShowFibos === "boolean") {
       state.ewShowFibos = parsed.ewShowFibos;
     }
@@ -381,6 +387,7 @@ function saveSettings() {
       liveMode: state.liveMode,
       aiDepth: state.aiDepth,
       debugMode: state.debugMode,
+      ewShowWaves: state.ewShowWaves,
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
     })
@@ -1816,6 +1823,12 @@ function wireEventListeners() {
     updateEwChartOverlays();
   });
 
+  el.ewShowWaves.addEventListener("change", () => {
+    state.ewShowWaves = el.ewShowWaves.checked;
+    saveSettings();
+    updateEwChartOverlays();
+  });
+
   el.ewShowFibos.addEventListener("change", () => {
     state.ewShowFibos = el.ewShowFibos.checked;
     saveSettings();
@@ -1982,6 +1995,15 @@ function ensureEwChart() {
     priceFormat: { type: "price", precision: 3, minMove: 0.001 },
   });
 
+  const waveLineSeries = chart.addLineSeries({
+    color: "rgba(56, 189, 248, 0.72)",
+    lineWidth: 2,
+    lineStyle: LWC.LineStyle.Dashed,
+    priceLineVisible: false,
+    lastValueVisible: false,
+    crosshairMarkerVisible: false,
+  });
+
   const ema20Series = chart.addLineSeries({
     color: "#38bdf8",
     lineWidth: 1.5,
@@ -2000,6 +2022,7 @@ function ensureEwChart() {
 
   state.ewChart = chart;
   state.ewCandleSeries = candleSeries;
+  state.ewWaveLineSeries = waveLineSeries;
   state.ewEma20Series = ema20Series;
   state.ewEma50Series = ema50Series;
 
@@ -2066,7 +2089,7 @@ function updateEwChartOverlays() {
 
   if (!state.ewCandleSeries || !window.LightweightCharts) return;
 
-  // Alte Preislinien entfernen
+  // Alte Preislinien, Wellen-Marker & Zickzack-Linie entfernen
   for (const line of state.ewPriceLines) {
     try {
       state.ewCandleSeries.removePriceLine(line);
@@ -2075,6 +2098,14 @@ function updateEwChartOverlays() {
     }
   }
   state.ewPriceLines = [];
+  try {
+    state.ewCandleSeries.setMarkers([]);
+  } catch {
+    // ignore
+  }
+  if (state.ewWaveLineSeries) {
+    state.ewWaveLineSeries.setData([]);
+  }
 
   const entry = state.history.find((i) => i.id === state.activeEntryId) || state.history[0];
   const scaleAnalysis = getActiveScaleAnalysis(entry);
@@ -2177,6 +2208,81 @@ function updateEwChartOverlays() {
       );
     }
   }
+  // 4. Elliott-Wellen-Buchstaben/-Ziffern direkt an den Kerzen + Zickzack-Linie
+  if (
+    state.ewShowWaves &&
+    Array.isArray(count.wavePoints) &&
+    count.wavePoints.length > 0 &&
+    Array.isArray(state.ewLastOhlc?.bars) &&
+    state.ewLastOhlc.bars.length > 0
+  ) {
+    const bars = state.ewLastOhlc.bars;
+    const minT = bars[0].time;
+    const maxT = bars[bars.length - 1].time;
+    const barStep = bars.length > 1 ? Math.max(60, bars[1].time - bars[0].time) : 3600;
+    const maxSnapDist = barStep * 6;
+
+    const findBestBar = (wp) => {
+      if (Number.isFinite(wp.ts) && wp.ts >= minT - maxSnapDist && wp.ts <= maxT + maxSnapDist) {
+        let best = null;
+        let bestDiff = Infinity;
+        for (const b of bars) {
+          const diff = Math.abs(b.time - wp.ts);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = b;
+          }
+        }
+        if (best) return best;
+      }
+      // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises
+      let bestByPrice = null;
+      let bestPriceDiff = Infinity;
+      for (const b of bars) {
+        const ref = wp.type === "high" ? b.high : b.low;
+        const diff = Math.abs(ref - wp.price);
+        if (diff < bestPriceDiff) {
+          bestPriceDiff = diff;
+          bestByPrice = b;
+        }
+      }
+      return bestByPrice && bestPriceDiff <= 0.35 ? bestByPrice : null;
+    };
+
+    const byTime = new Map();
+    for (const wp of count.wavePoints) {
+      const bar = findBestBar(wp);
+      if (!bar) continue;
+      byTime.set(bar.time, {
+        time: bar.time,
+        label: wp.label,
+        type: wp.type,
+        value: wp.type === "high" ? bar.high : bar.low,
+      });
+    }
+
+    const sortedPoints = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    const waveColor =
+      count.bias === "bullish" ? "#38bdf8" : count.bias === "bearish" ? "#fb7185" : "#e2e8f0";
+
+    if (sortedPoints.length > 0) {
+      state.ewCandleSeries.setMarkers(
+        sortedPoints.map((pt) => ({
+          time: pt.time,
+          position: pt.type === "high" ? "aboveBar" : "belowBar",
+          color: waveColor,
+          shape: "circle",
+          text: pt.label,
+        }))
+      );
+      if (state.ewWaveLineSeries && sortedPoints.length >= 2) {
+        state.ewWaveLineSeries.applyOptions({ color: waveColor });
+        state.ewWaveLineSeries.setData(
+          sortedPoints.map((pt) => ({ time: pt.time, value: pt.value }))
+        );
+      }
+    }
+  }
 }
 
 function renderTradingViewWidget() {
@@ -2187,6 +2293,7 @@ function renderTradingViewWidget() {
   });
   el.tvSymbolSelect.classList.toggle("hidden", isEw);
   el.ewOverlayBar.classList.toggle("hidden", !isEw || state.tvCollapsed);
+  el.ewShowWaves.checked = state.ewShowWaves;
   el.ewShowFibos.checked = state.ewShowFibos;
   el.ewShowEma.checked = state.ewShowEma;
 

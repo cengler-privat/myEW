@@ -681,6 +681,22 @@ export function normalizeAnalysis(raw) {
       : [];
 
     const fibonacci = calculateFibonacciLevels(c.pivots);
+    const wavePoints = Array.isArray(c.wavePoints)
+      ? c.wavePoints
+          .map((wp) => {
+            const label = String(wp?.label || "").trim().slice(0, 12);
+            const price = Number(wp?.price);
+            const rawTime = String(wp?.time || "").trim();
+            const parsedMs = rawTime ? Date.parse(rawTime.includes("T") ? rawTime : rawTime.replace(" ", "T") + "Z") : NaN;
+            const ts = Number.isFinite(parsedMs) ? Math.floor(parsedMs / 1000) : null;
+            const rawType = String(wp?.type || wp?.pos || "").toLowerCase();
+            const type = rawType === "high" || rawType === "top" || rawType === "above" ? "high" : "low";
+            if (!label || !Number.isFinite(price) || price <= 0) return null;
+            return { label, time: rawTime, ts, price: roundSilver(price), type };
+          })
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
 
     return {
       rank: idx + 1,
@@ -694,6 +710,7 @@ export function normalizeAnalysis(raw) {
       targets,
       pivots: c.pivots || null,
       fibonacci,
+      wavePoints,
     };
   });
 
@@ -1413,7 +1430,7 @@ Erstelle **3 in sich konsistente Zoom-Ebenen** (Top-Down von groß nach klein):
 2. **"standard" (Standard: 15m · 1h · 4h):** Mittlere Swing-Struktur (Intermediate / Minor) innerhalb der Makro-Welle.
 3. **"intraday" (Intraday / Sub-Wellen: 1m · 5m · 15m):** Feine Unterwellenzählung (Minute / Minuette / Subminuette) innerhalb der Standard-Welle mit **engen Pivots (A, B, C), enger Invalidierung & konkretem Einstiegs-Trigger**.
 
-Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%) sowie exakte Swing-Pivots ("swingA", "swingB", "swingC") aus den OHLC-Daten für unsere deterministische Fibonacci-Berechnung.
+Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%), exakte Swing-Pivots ("swingA", "swingB", "swingC") für unsere deterministische Fibonacci-Berechnung **sowie 3–6 chronologische "wavePoints"** (aus den übergebenen "detectedSwingPivots" / "last16Candles" mit exaktem Zeitstempel "time", "price", "type": "high"|"low" und kurzem Wellen-Label wie "0", "1", "2", "3", "(iv)", "A", "B", "C") zum Einzeichnen direkt an den Chart-Kerzen!
 
 LIVE-MARKTDATEN (XAGUSD):
 ${JSON.stringify(compactSeries)}
@@ -1442,7 +1459,12 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
           "invalidation": 38.20,
           "invalidationReason": "Kurze Begründung.",
           "targets": [{ "label": "Ziel 1", "price": 46.80 }, { "label": "Ziel 2", "price": 49.40 }],
-          "pivots": { "swingA": 38.19, "swingB": 45.01, "swingC": 42.58, "pivotDescription": "A=Tief, B=Hoch, C=Korrektur" }
+          "pivots": { "swingA": 38.19, "swingB": 45.01, "swingC": 42.58, "pivotDescription": "A=Tief, B=Hoch, C=Korrektur" },
+          "wavePoints": [
+            { "label": "0", "time": "2026-11-25 15:00", "price": 38.194, "type": "low" },
+            { "label": "3", "time": "2026-11-30 01:00", "price": 45.006, "type": "high" },
+            { "label": "4", "time": "2026-12-01 02:00", "price": 42.577, "type": "low" }
+          ]
         }
       ]
     },
