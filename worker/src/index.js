@@ -13,21 +13,23 @@
  */
 
 const HISTORY_KEY = "history:items";
-const MODELS_CACHE_KEY = "meta:gemini_models_v1";
-const LAST_MODEL_KEY = "meta:gemini_last_model_v1";
+const MODELS_CACHE_KEY = "meta:gemini_models_v2";
+const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v2";
+const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v2";
 
 const MAX_HISTORY_ITEMS = 50;
 const MAX_IMAGES_PER_REQUEST = 6;
 const MAX_BASE64_BYTES_PER_IMAGE = 6 * 1024 * 1024; // ~6 MB pro Bild
 const GEMINI_TIMEOUT_MS = 35_000;
+const GEMINI_DEEP_TIMEOUT_MS = 55_000;
 const MODELS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 Stunden
 
 const RETRACEMENT_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 0.886];
 const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 
 // In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
-let memoryModelsCache = { fetchedAt: 0, models: [] };
-let memoryLastWorkingModel = null;
+let memoryModelsCache = { fetchedAt: 0, rawList: [] };
+let memoryLastWorkingModel = { fast: null, deep: null };
 const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
 const OHLC_CACHE_TTL_MS = 30_000;  // 30 Sekunden Cache pro Timeframe
 const LIVE_COOLDOWN_MS = 30_000;   // 30 Sekunden Cooldown zwischen Live-Analysen
@@ -184,15 +186,20 @@ export function calculateFibonacciLevels(pivots) {
 const MODEL_INCLUDE_RE = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)(.*)$/i;
 const MODEL_EXCLUDE_RE = /(omni|live|tts|image|audio|embedding|exp)/i;
 
-export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null) {
+export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null, tier = "fast") {
   const candidates = [];
 
   for (const m of rawModels || []) {
-    if (!m || typeof m.name !== "string") continue;
-    const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-    if (!methods.includes("generateContent")) continue;
+    if (!m) continue;
+    const rawName = typeof m === "string" ? m : m.name;
+    if (typeof rawName !== "string") continue;
 
-    const shortName = m.name.replace(/^models\//, "").trim();
+    if (typeof m !== "string") {
+      const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      if (!methods.includes("generateContent")) continue;
+    }
+
+    const shortName = rawName.replace(/^models\//, "").trim();
     if (MODEL_EXCLUDE_RE.test(shortName)) continue;
 
     const match = shortName.match(MODEL_INCLUDE_RE);
@@ -213,24 +220,32 @@ export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null) {
     });
   }
 
+  const familyRank = (item) => {
+    if (tier === "deep") {
+      // Tief / Pro: Pro-Modelle zuerst, dann Standard-Flash, erst zuletzt Flash-Lite
+      if (item.family === "pro") return 0;
+      if (item.family === "flash" && !item.isLite) return 1;
+      return 2;
+    }
+    // Schnell: Standard-Flash (ohne Lite) zuerst, dann Pro, erst zuletzt Flash-Lite als Failover
+    if (item.family === "flash" && !item.isLite) return 0;
+    if (item.family === "pro") return 1;
+    return 2;
+  };
+
   candidates.sort((a, b) => {
-    // 1. Höhere numerische Version zuerst
-    if (b.version !== a.version) return b.version - a.version;
-    // 2. Stabile Releases vor Preview
-    if (a.isPreview !== b.isPreview) return a.isPreview ? 1 : -1;
-    // 3. Standard-Flash vor Flash-Lite (und Flash vor Pro für schnelle Vision-Antworten)
-    const familyRank = (item) => {
-      if (item.family === "flash" && !item.isLite) return 0;
-      if (item.family === "flash" && item.isLite) return 1;
-      return 2; // pro
-    };
+    // 1. Modellklasse gemäß Tier (Standard-Flash bzw. Pro vor Flash-Lite)
     const rankDiff = familyRank(a) - familyRank(b);
     if (rankDiff !== 0) return rankDiff;
+    // 2. Höhere numerische Version zuerst
+    if (b.version !== a.version) return b.version - a.version;
+    // 3. Stabile Releases vor Preview
+    if (a.isPreview !== b.isPreview) return a.isPreview ? 1 : -1;
     // 4. Kürzerer kanonischer Name (z. B. gemini-2.5-flash vor datierten Snapshots)
     return a.name.length - b.name.length;
   });
 
-  const ordered = candidates.map((c) => c.name);
+  const ordered = [...new Set(candidates.map((c) => c.name))];
 
   if (lastWorkingModel && ordered.includes(lastWorkingModel)) {
     return [lastWorkingModel, ...ordered.filter((n) => n !== lastWorkingModel)];
@@ -238,10 +253,15 @@ export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null) {
   return ordered;
 }
 
-function getThinkingConfigForModel(modelName) {
+function getThinkingConfigForModel(modelName, aiDepth = "fast") {
   const match = modelName.match(/^gemini-(\d+(?:\.\d+)?)-/i);
   if (!match) return null;
   const major = parseFloat(match[1]);
+  if (aiDepth === "deep") {
+    if (major >= 3) return { thinkingLevel: "medium" };
+    if (major >= 2.5) return { thinkingBudget: 2048 };
+    return null;
+  }
   if (major >= 3) {
     return { thinkingLevel: "minimal" };
   }
@@ -251,30 +271,40 @@ function getThinkingConfigForModel(modelName) {
   return null;
 }
 
-async function discoverGeminiModels(env) {
+async function discoverGeminiModels(env, tier = "fast") {
   const now = Date.now();
+  const safeTier = tier === "deep" ? "deep" : "fast";
+  const lastKey = safeTier === "deep" ? LAST_MODEL_KEY_DEEP : LAST_MODEL_KEY_FAST;
 
-  if (!memoryLastWorkingModel && env.EW_HISTORY) {
+  if (!memoryLastWorkingModel[safeTier] && env.EW_HISTORY) {
     try {
-      memoryLastWorkingModel = await env.EW_HISTORY.get(LAST_MODEL_KEY);
+      memoryLastWorkingModel[safeTier] = await env.EW_HISTORY.get(lastKey);
     } catch {
       // ignore cache read error
     }
   }
 
   if (
-    memoryModelsCache.models.length > 0 &&
+    memoryModelsCache.rawList.length > 0 &&
     now - memoryModelsCache.fetchedAt < MODELS_CACHE_TTL_MS
   ) {
-    return prioritizeLastModel(memoryModelsCache.models, memoryLastWorkingModel);
+    return parseAndSortGeminiModels(
+      memoryModelsCache.rawList,
+      memoryLastWorkingModel[safeTier],
+      safeTier
+    );
   }
 
   if (env.EW_HISTORY) {
     try {
       const cached = await env.EW_HISTORY.get(MODELS_CACHE_KEY, "json");
-      if (cached && Array.isArray(cached.models) && now - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
+      if (cached && Array.isArray(cached.rawList) && now - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
         memoryModelsCache = cached;
-        return prioritizeLastModel(cached.models, memoryLastWorkingModel);
+        return parseAndSortGeminiModels(
+          cached.rawList,
+          memoryLastWorkingModel[safeTier],
+          safeTier
+        );
       }
     } catch {
       // ignore cache read error
@@ -294,15 +324,15 @@ async function discoverGeminiModels(env) {
       throw new Error(`Model-Discovery HTTP ${res.status}`);
     }
     const data = await res.json();
-    const sorted = parseAndSortGeminiModels(data.models, memoryLastWorkingModel);
-    if (sorted.length > 0) {
-      memoryModelsCache = { fetchedAt: now, models: sorted };
+    const validNames = parseAndSortGeminiModels(data.models, null, "fast");
+    if (validNames.length > 0) {
+      memoryModelsCache = { fetchedAt: now, rawList: validNames };
       if (env.EW_HISTORY) {
         await env.EW_HISTORY.put(MODELS_CACHE_KEY, JSON.stringify(memoryModelsCache)).catch(
           () => {}
         );
       }
-      return sorted;
+      return parseAndSortGeminiModels(validNames, memoryLastWorkingModel[safeTier], safeTier);
     }
   } catch (err) {
     console.warn("Gemini model discovery failed, using fallback:", err.message);
@@ -311,7 +341,11 @@ async function discoverGeminiModels(env) {
   }
 
   // Fallback nur falls Discovery-Endpoint temporär nicht erreichbar ist
-  return prioritizeLastModel(["gemini-2.5-flash", "gemini-2.5-flash-lite"], memoryLastWorkingModel);
+  const fallback =
+    safeTier === "deep"
+      ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+      : ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"];
+  return prioritizeLastModel(fallback, memoryLastWorkingModel[safeTier]);
 }
 
 function prioritizeLastModel(models, lastWorking) {
@@ -339,8 +373,9 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
     generationConfig.responseMimeType = options.responseMimeType || "application/json";
   }
 
+  const aiDepth = options.aiDepth === "deep" ? "deep" : "fast";
   if (includeThinking) {
-    const thinkingCfg = getThinkingConfigForModel(modelName);
+    const thinkingCfg = getThinkingConfigForModel(modelName, aiDepth);
     if (thinkingCfg) {
       generationConfig.thinkingConfig = thinkingCfg;
     }
@@ -361,6 +396,7 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
     };
   }
 
+  const timeoutMs = aiDepth === "deep" ? GEMINI_DEEP_TIMEOUT_MS : GEMINI_TIMEOUT_MS;
   return fetchWithTimeout(
     url,
     {
@@ -368,12 +404,14 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
-    GEMINI_TIMEOUT_MS
+    timeoutMs
   );
 }
 
 async function callGeminiWithFailover(env, contents, options = {}) {
-  const models = await discoverGeminiModels(env);
+  const aiDepth = options.aiDepth === "deep" ? "deep" : "fast";
+  const lastKey = aiDepth === "deep" ? LAST_MODEL_KEY_DEEP : LAST_MODEL_KEY_FAST;
+  const models = await discoverGeminiModels(env, aiDepth);
   const errors = [];
 
   for (const modelName of models) {
@@ -381,7 +419,7 @@ async function callGeminiWithFailover(env, contents, options = {}) {
       let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true, options);
 
       // Bei HTTP 400 einmal sauber ohne thinkingConfig wiederholen
-      if (res.status === 400 && getThinkingConfigForModel(modelName)) {
+      if (res.status === 400 && getThinkingConfigForModel(modelName, aiDepth)) {
         res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false, options);
       }
 
@@ -398,11 +436,11 @@ async function callGeminiWithFailover(env, contents, options = {}) {
           continue;
         }
 
-        // Letztes funktionierendes Modell cachen
-        if (memoryLastWorkingModel !== modelName) {
-          memoryLastWorkingModel = modelName;
+        // Letztes funktionierendes Modell pro Tier cachen
+        if (memoryLastWorkingModel[aiDepth] !== modelName) {
+          memoryLastWorkingModel[aiDepth] = modelName;
           if (env.EW_HISTORY) {
-            await env.EW_HISTORY.put(LAST_MODEL_KEY, modelName).catch(() => {});
+            await env.EW_HISTORY.put(lastKey, modelName).catch(() => {});
           }
         }
 
@@ -736,6 +774,7 @@ async function handleAnalyze(request, env) {
   const previousContext = body?.previousContext || null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const source = typeof body?.source === "string" ? body.source.trim().slice(0, 40) : "pwa";
+  const aiDepth = body?.aiDepth === "deep" ? "deep" : "fast";
 
   const promptText = buildElliottWavePrompt(previousContext, note, images);
 
@@ -750,9 +789,11 @@ async function handleAnalyze(request, env) {
   }
 
   try {
-    const { modelUsed, rawText } = await callGeminiWithFailover(env, [
-      { role: "user", parts },
-    ]);
+    const { modelUsed, rawText } = await callGeminiWithFailover(
+      env,
+      [{ role: "user", parts }],
+      { aiDepth }
+    );
 
     const parsedJson = extractJsonObject(rawText);
     const analysis = normalizeAnalysis(parsedJson);
@@ -1358,6 +1399,7 @@ async function handleAnalyzeLive(request, env) {
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const rawMode = String(body?.analysisMode || "standard").toLowerCase();
   const analysisMode = ["intraday", "standard", "macro"].includes(rawMode) ? rawMode : "standard";
+  const aiDepth = body?.aiDepth === "deep" ? "deep" : "fast";
 
   try {
     const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes);
@@ -1379,7 +1421,11 @@ async function handleAnalyzeLive(request, env) {
       });
     }
 
-    const { modelUsed, rawText } = await callGeminiWithFailover(env, [{ role: "user", parts }]);
+    const { modelUsed, rawText } = await callGeminiWithFailover(
+      env,
+      [{ role: "user", parts }],
+      { aiDepth }
+    );
     const parsedJson = extractJsonObject(rawText);
     const analysis = normalizeAnalysis(parsedJson);
 
@@ -1418,6 +1464,7 @@ async function handleAnalyzeLive(request, env) {
       })),
       liveMetrics,
       analysisMode,
+      aiDepth,
       dataProvider: liveSnapshot.provider || "Live OHLC",
       note,
       usedPreviousContext: Boolean(previousContext),

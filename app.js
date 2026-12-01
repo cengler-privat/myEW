@@ -35,6 +35,7 @@ const state = {
   tvCollapsed: false,
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
+  aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
   ewScenarioRank: 1,
   ewShowFibos: true,
   ewShowEma: true,
@@ -107,6 +108,7 @@ const el = {
   contextTooltipWrap: document.getElementById("contextTooltipWrap"),
   contextPreviewText: document.getElementById("contextPreviewText"),
   optionalIntakeDrawer: document.getElementById("optionalIntakeDrawer"),
+  aiDepthGroup: document.getElementById("aiDepthGroup"),
   liveModeGroup: document.getElementById("liveModeGroup"),
   liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
@@ -340,6 +342,9 @@ function loadSettings() {
     if (LIVE_MODES[parsed.liveMode]) {
       state.liveMode = parsed.liveMode;
     }
+    if (parsed.aiDepth === "fast" || parsed.aiDepth === "deep") {
+      state.aiDepth = parsed.aiDepth;
+    }
     if (typeof parsed.ewShowFibos === "boolean") {
       state.ewShowFibos = parsed.ewShowFibos;
     }
@@ -364,6 +369,7 @@ function saveSettings() {
       tvCollapsed: state.tvCollapsed,
       chartMode: state.chartMode,
       liveMode: state.liveMode,
+      aiDepth: state.aiDepth,
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
     })
@@ -596,21 +602,27 @@ function updateAnalyzeButtonState() {
   el.liveModeGroup.querySelectorAll("[data-live-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-live-mode") === state.liveMode);
   });
+  el.aiDepthGroup.querySelectorAll("[data-ai-depth]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-ai-depth") === state.aiDepth);
+  });
 
+  const depthPrefix = state.aiDepth === "deep" ? "🧠 Tief" : "⚡";
   // 1-Klick Live-Analyse (funktioniert mit 0 Bildern oder hybrid mit Croc-3.0-Bildern)
   el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
   el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
   if (state.isAnalyzing) {
     el.liveAnalyzeLabel.textContent =
-      qLen > 0
+      state.aiDepth === "deep"
+        ? `Pro-Analyse (${modeCfg.short}) läuft…`
+        : qLen > 0
         ? `Analysiere ${modeCfg.label} (${modeCfg.short}) + Croc-Chart(s)…`
         : `Hole ${modeCfg.short} Spot-Kerzen & analysiere…`;
   } else if (remainingMs > 0) {
     el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `⚡ Hybrid ${modeCfg.label} (${modeCfg.short}) + ${qLen} Chart(s)`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid ${modeCfg.label} (${modeCfg.short}) + ${qLen} Chart(s)`;
   } else {
-    el.liveAnalyzeLabel.textContent = `⚡ Live-Analyse ${modeCfg.label} (${modeCfg.short})`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse ${modeCfg.label} (${modeCfg.short})`;
   }
 
   // Reiner Vision-Fallback (nur sichtbar wenn Screenshots in der Queue liegen)
@@ -803,6 +815,7 @@ async function runLiveAnalysis() {
     const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
     const payload = {
       analysisMode: state.liveMode,
+      aiDepth: state.aiDepth,
       timeframes: modeCfg.timeframes,
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
@@ -876,6 +889,7 @@ async function runAnalysis() {
       })),
       previousContext: buildPreviousContextPayload(),
       note: el.noteInput.value.trim(),
+      aiDepth: state.aiDepth,
       source: hasShareTargetImage ? "share-target" : "pwa",
     };
 
@@ -1018,6 +1032,7 @@ function renderActiveEntry() {
     <span class="pill pill-silver">XAGUSD</span>
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
     <span class="pill pill-accent">${escapeHtml(sourceLabel(entry.source))}</span>
+    ${entry.aiDepth === "deep" ? `<span class="pill pill-gold">🧠 Tief</span>` : ""}
     ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
     ${tfBadges}
   `;
@@ -1483,6 +1498,16 @@ function wireEventListeners() {
   });
 
   // Analyze & Sync
+  el.aiDepthGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ai-depth]");
+    if (!btn) return;
+    const nextDepth = btn.getAttribute("data-ai-depth");
+    if (nextDepth !== "fast" && nextDepth !== "deep") return;
+    state.aiDepth = nextDepth;
+    saveSettings();
+    updateAnalyzeButtonState();
+  });
+
   el.liveModeGroup.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-live-mode]");
     if (!btn) return;
