@@ -37,6 +37,7 @@ const state = {
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
   aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
+  macShortcutName: "Silber EW Analyse (15m + 1h)",
   debugMode: false,
   debugLogs: [],
   ewScenarioRank: 1,
@@ -106,6 +107,7 @@ const el = {
   cameraInput: document.getElementById("cameraInput"),
   pastePureBtn: document.getElementById("pastePureBtn"),
   pasteHybridBtn: document.getElementById("pasteHybridBtn"),
+  runMacShortcutBtn: document.getElementById("runMacShortcutBtn"),
   attachedChartBar: document.getElementById("attachedChartBar"),
   previewAttachedChartBtn: document.getElementById("previewAttachedChartBtn"),
   attachedChartLabel: document.getElementById("attachedChartLabel"),
@@ -146,6 +148,7 @@ const el = {
   workerUrlInput: document.getElementById("workerUrlInput"),
   appTokenInput: document.getElementById("appTokenInput"),
   toggleTokenBtn: document.getElementById("toggleTokenBtn"),
+  macShortcutNameInput: document.getElementById("macShortcutNameInput"),
   debugModeCheckbox: document.getElementById("debugModeCheckbox"),
   testConnectionBtn: document.getElementById("testConnectionBtn"),
   testConnectionStatus: document.getElementById("testConnectionStatus"),
@@ -355,6 +358,9 @@ function loadSettings() {
     if (parsed.aiDepth === "fast" || parsed.aiDepth === "deep") {
       state.aiDepth = parsed.aiDepth;
     }
+    if (typeof parsed.macShortcutName === "string" && parsed.macShortcutName.trim()) {
+      state.macShortcutName = parsed.macShortcutName.trim();
+    }
     if (typeof parsed.debugMode === "boolean") {
       state.debugMode = parsed.debugMode;
     }
@@ -386,6 +392,7 @@ function saveSettings() {
       chartMode: state.chartMode,
       liveMode: state.liveMode,
       aiDepth: state.aiDepth,
+      macShortcutName: state.macShortcutName,
       debugMode: state.debugMode,
       ewShowWaves: state.ewShowWaves,
       ewShowFibos: state.ewShowFibos,
@@ -1464,6 +1471,7 @@ function renderHistory() {
 function openSettingsModal() {
   el.workerUrlInput.value = state.workerUrl;
   el.appTokenInput.value = state.appToken;
+  el.macShortcutNameInput.value = state.macShortcutName;
   el.debugModeCheckbox.checked = state.debugMode;
   el.testConnectionStatus.classList.add("hidden");
   el.settingsModal.classList.remove("hidden");
@@ -1560,7 +1568,7 @@ function wireEventListeners() {
     }
   });
 
-  // Global Clipboard Paste (Strg/Cmd+V)
+  // Global Clipboard Paste (Strg/Cmd+V) -> startet direkt Screenshot + Live-Analyse
   window.addEventListener("paste", async (e) => {
     const items = Array.from(e.clipboardData?.items || []);
     const imageFiles = items
@@ -1572,6 +1580,18 @@ function wireEventListeners() {
       e.preventDefault();
       state.queue = [];
       await addFilesToQueue(imageFiles, "pwa");
+      if (state.queue.length > 0 && isConfigured() && !state.isAnalyzing) {
+        if (getLiveCooldownRemainingMs() > 0) {
+          showToast(
+            `Screenshot bereit – Cooldown läuft noch (${formatCountdown(
+              getLiveCooldownRemainingMs()
+            )}).`,
+            "info"
+          );
+        } else {
+          await runLiveAnalysis();
+        }
+      }
     }
   });
 
@@ -1584,6 +1604,19 @@ function wireEventListeners() {
   el.pasteHybridBtn.addEventListener("click", async () => {
     const ok = await loadLatestClipboardScreenshot();
     if (ok) await runLiveAnalysis();
+  });
+
+  // macOS Kurzbefehl direkt über shortcuts:// URL-Scheme starten
+  el.runMacShortcutBtn.addEventListener("click", () => {
+    const name = String(state.macShortcutName || "").trim();
+    if (!name) {
+      showToast("Bitte zuerst den Kurzbefehl-Namen in ⚙ Setup eintragen.", "err");
+      openSettingsModal();
+      return;
+    }
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+    window.location.href = url;
+    showToast(`Starte macOS Kurzbefehl „${name}“…`, "info");
   });
 
   // Angehängten Chart direkt im skalierbaren Popup öffnen
@@ -1717,6 +1750,7 @@ function wireEventListeners() {
     e.preventDefault();
     state.workerUrl = normalizeUrl(el.workerUrlInput.value);
     state.appToken = el.appTokenInput.value.trim();
+    state.macShortcutName = el.macShortcutNameInput.value.trim() || "Silber EW Analyse (15m + 1h)";
     state.debugMode = el.debugModeCheckbox.checked;
     saveSettings();
     updateConfigurationUI();

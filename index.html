@@ -237,7 +237,7 @@
                 />
               </div>
 
-              <!-- Genau 2 klare Screenshot-Aktionen -->
+              <!-- Genau 2 klare Screenshot-Aktionen + optionaler Mac-Kurzbefehl -->
               <div class="screenshot-two-btns">
                 <button
                   type="button"
@@ -251,9 +251,20 @@
                   type="button"
                   id="pasteHybridBtn"
                   class="btn btn-primary has-tooltip"
-                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und reichert ihn mit exakten XAGUSD Live-Daten an."
+                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und reichert ihn mit exakten XAGUSD Live-Daten an. Tipp: ⌘+V startet dies sofort!"
                 >
                   ⚡ Letzten Screenshot + Live-Daten
+                </button>
+              </div>
+
+              <div class="mac-shortcut-row">
+                <button
+                  type="button"
+                  id="runMacShortcutBtn"
+                  class="btn btn-ghost btn-sm has-tooltip"
+                  data-tooltip="Startet deinen macOS Kurzbefehl (Shortcuts.app) direkt aus der App. Name in ⚙ Setup anpassbar."
+                >
+                  🖥 Mac-Kurzbefehl ausführen (TV Dual-Chart)
                 </button>
               </div>
 
@@ -460,6 +471,17 @@
             <button type="button" id="toggleTokenBtn" class="btn btn-ghost btn-sm" aria-label="Token anzeigen">👁</button>
           </div>
           <small class="field-hint">Muss identisch mit dem Secret <code>APP_TOKEN</code> im Worker sein.</small>
+        </div>
+
+        <div class="field-group">
+          <label for="macShortcutNameInput" class="field-label">macOS Kurzbefehl-Name (optional)</label>
+          <input
+            type="text"
+            id="macShortcutNameInput"
+            class="input"
+            placeholder="Silber EW Analyse (15m + 1h)"
+          />
+          <small class="field-hint">Exakter Name deines Kurzbefehls in macOS <code>Kurzbefehle.app</code> (wird per <code>shortcuts://run-shortcut</code> gestartet).</small>
         </div>
 
         <div class="field-group">

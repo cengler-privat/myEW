@@ -484,6 +484,15 @@ kbd {
   gap: 8px;
 }
 
+.mac-shortcut-row {
+  margin-top: 8px;
+  display: flex;
+}
+
+.mac-shortcut-row .btn {
+  width: 100%;
+}
+
 /* Banner */
 .banner {
   display: flex;
