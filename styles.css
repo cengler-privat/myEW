@@ -348,23 +348,25 @@ kbd {
   width: 100%;
   height: 600px;
   min-height: 320px;
-  display: flex;
-  flex-direction: column;
   position: relative;
+  display: block;
 }
 
-.tv-widget-frame > .tradingview-widget-container__widget {
-  flex: 1 1 auto;
+.tv-widget-frame > .tradingview-widget-container__widget,
+.tv-widget-frame > div {
+  position: absolute !important;
+  inset: 0 !important;
   width: 100% !important;
   height: 100% !important;
-  min-height: 100% !important;
 }
 
 .tv-widget-frame iframe {
+  position: absolute !important;
+  inset: 0 !important;
   width: 100% !important;
   height: 100% !important;
-  min-height: 100% !important;
-  display: block;
+  border: 0 !important;
+  display: block !important;
 }
 
 .tv-widget-wrap.tv-resizing iframe {
