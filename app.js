@@ -73,6 +73,10 @@ const el = {
   noteInput: document.getElementById("noteInput"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
   contextPreviewText: document.getElementById("contextPreviewText"),
+  liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
+  liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
+  liveAnalyzeLabel: document.getElementById("liveAnalyzeLabel"),
+  visionOnlyRow: document.getElementById("visionOnlyRow"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   analyzeBtnSpinner: document.getElementById("analyzeBtnSpinner"),
   analyzeBtnLabel: document.getElementById("analyzeBtnLabel"),
@@ -84,6 +88,7 @@ const el = {
   resultMeta: document.getElementById("resultMeta"),
   resultPrice: document.getElementById("resultPrice"),
   resultSummary: document.getElementById("resultSummary"),
+  resultLiveMetrics: document.getElementById("resultLiveMetrics"),
   resultSnapshots: document.getElementById("resultSnapshots"),
   resultIndicators: document.getElementById("resultIndicators"),
   countsContainer: document.getElementById("countsContainer"),
@@ -178,6 +183,8 @@ function biasPillClass(bias) {
 }
 
 function sourceLabel(source) {
+  if (source === "live-hybrid") return "Live + Croc";
+  if (source === "live-ohlc") return "Live OHLC";
   if (source === "macos-shortcut") return "macOS Kurzbefehl";
   if (source === "tradingview") return "TradingView";
   if (source === "share-target") return "Share-Target";
@@ -400,12 +407,30 @@ function renderQueue() {
 }
 
 function updateAnalyzeButtonState() {
-  const canRun = isConfigured() && state.queue.length > 0 && !state.isAnalyzing;
-  el.analyzeBtn.disabled = !canRun;
+  const configured = isConfigured();
+  const qLen = state.queue.length;
+
+  // 1-Klick Live-Analyse (funktioniert mit 0 Bildern oder hybrid mit Croc-3.0-Bildern)
+  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing;
+  el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
+  if (state.isAnalyzing) {
+    el.liveAnalyzeLabel.textContent =
+      qLen > 0
+        ? "Analysiere Live-Daten + Croc-Chart(s)…"
+        : "Hole Live-Kerzen (15m/1h/4h) & analysiere…";
+  } else if (qLen > 0) {
+    el.liveAnalyzeLabel.textContent = `⚡ Hybrid-Analyse: Live-Daten (15m/1h/4h) + ${qLen} Chart(s)`;
+  } else {
+    el.liveAnalyzeLabel.textContent = "⚡ Live-Analyse XAGUSD (15m + 1h + 4h)";
+  }
+
+  // Reiner Vision-Fallback (nur sichtbar wenn Screenshots in der Queue liegen)
+  el.visionOnlyRow.classList.toggle("hidden", qLen === 0);
+  el.analyzeBtn.disabled = !configured || qLen === 0 || state.isAnalyzing;
   el.analyzeBtnSpinner.classList.toggle("hidden", !state.isAnalyzing);
   el.analyzeBtnLabel.textContent = state.isAnalyzing
-    ? "Analysiere XAGUSD mit Gemini Vision…"
-    : "XAGUSD analysieren (Top-3 EW + Fibos)";
+    ? "Analysiere Chart-Bild(er)…"
+    : `Nur ${qLen === 1 ? "Chart-Bild" : `${qLen} Chart-Bilder`} analysieren (ohne Live-OHLC)`;
 }
 
 // ---------------------------------------------------------------------------
@@ -573,6 +598,60 @@ function updateContextPreview() {
   const phase = primary?.wavePhase || entry.analysis?.summary || "Vorherige Analyse";
   const inv = primary?.invalidation ? ` · Inv: ${formatPrice(primary.invalidation)}` : "";
   el.contextPreviewText.textContent = `Basis (${dt}): ${phase}${inv}`;
+}
+
+async function runLiveAnalysis() {
+  if (state.isAnalyzing || !isConfigured()) return;
+
+  state.isAnalyzing = true;
+  updateAnalyzeButtonState();
+
+  try {
+    const payload = {
+      timeframes: ["15min", "1h", "4h"],
+      images: state.queue.map((item) => ({
+        mimeType: item.mimeType,
+        data: item.base64,
+        thumbnail: item.thumbnail || null,
+        timeframe: item.label,
+        title: item.title || `XAGUSD ${item.label}`,
+        label: item.label,
+      })),
+      previousContext: buildPreviousContextPayload(),
+      note: el.noteInput.value.trim(),
+    };
+
+    const data = await apiFetch("/analyze-live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (data?.entry) {
+      state.history = [data.entry, ...state.history.filter((i) => i.id !== data.entry.id)];
+      state.activeEntryId = data.entry.id;
+      state.queue = [];
+      el.noteInput.value = "";
+      renderQueue();
+      renderHistory();
+      renderActiveEntry();
+      updateContextPreview();
+      setSyncPill("Verbunden", "pill-bull");
+      showToast(
+        data.entry.source === "live-hybrid"
+          ? "Hybrid-Analyse (Live-OHLC + Croc-Chart) gespeichert."
+          : "XAGUSD Live-Analyse (15m + 1h + 4h) abgeschlossen.",
+        "ok"
+      );
+      el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  } catch (err) {
+    console.error("Live analysis error:", err);
+    showToast(`Live-Analyse fehlgeschlagen: ${err.message}`, "err");
+  } finally {
+    state.isAnalyzing = false;
+    updateAnalyzeButtonState();
+  }
 }
 
 async function runAnalysis() {
@@ -748,6 +827,7 @@ function renderActiveEntry() {
   el.resultSummary.textContent = a.summary || "Keine Zusammenfassung vorhanden.";
   el.resultContextUpdate.textContent = a.contextUpdate || a.summary || "—";
 
+  renderLiveMetrics(entry);
   renderSnapshots(entry);
   renderIndicatorSignals(a.indicatorSignals);
 
@@ -814,6 +894,52 @@ function renderActiveEntry() {
       `;
     })
     .join("");
+}
+
+function renderLiveMetrics(entry) {
+  const metrics = Array.isArray(entry.liveMetrics) ? entry.liveMetrics : [];
+  if (metrics.length === 0) {
+    el.resultLiveMetrics.classList.add("hidden");
+    el.resultLiveMetrics.innerHTML = "";
+    return;
+  }
+
+  const cardsHtml = metrics
+    .map((m) => {
+      const trendClass =
+        m.emaTrend === "bullish"
+          ? "pill-bull"
+          : m.emaTrend === "bearish"
+          ? "pill-bear"
+          : "pill-neutral";
+      const macdStr =
+        m.macdHist !== null && m.macdHist !== undefined
+          ? `${m.macdHist >= 0 ? "+" : ""}${Number(m.macdHist).toFixed(3)}`
+          : "—";
+      return `
+        <div class="live-metric-card">
+          <div class="live-metric-top">
+            <span class="pill pill-accent">${escapeHtml(m.timeframe)}</span>
+            <span class="pill ${trendClass}">${escapeHtml(m.emaTrend || "neutral")}</span>
+          </div>
+          <div class="live-metric-rows">
+            <span>EMA20: <strong>${formatPrice(m.ema20)}</strong></span>
+            <span>EMA50: <strong>${formatPrice(m.ema50)}</strong></span>
+            <span>RSI14: <strong>${m.rsi14 ?? "—"}</strong></span>
+            <span>MACD: <strong>${macdStr}</strong></span>
+            <span>ATR14: <strong>${m.atr14 ?? "—"}</strong></span>
+            <span>Close: <strong>${formatPrice(m.lastClose)}</strong></span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  el.resultLiveMetrics.innerHTML = `
+    <div class="snapshots-heading">Exakte Live-Marktdaten &amp; Indikatoren (Twelve Data)</div>
+    <div class="live-metrics-grid">${cardsHtml}</div>
+  `;
+  el.resultLiveMetrics.classList.remove("hidden");
 }
 
 function renderSnapshots(entry) {
@@ -1133,6 +1259,7 @@ function wireEventListeners() {
   });
 
   // Analyze & Sync
+  el.liveAnalyzeBtn.addEventListener("click", runLiveAnalysis);
   el.analyzeBtn.addEventListener("click", runAnalysis);
   el.syncBtn.addEventListener("click", () => syncHistory());
 

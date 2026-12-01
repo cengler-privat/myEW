@@ -28,6 +28,10 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 // In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
 let memoryModelsCache = { fetchedAt: 0, models: [] };
 let memoryLastWorkingModel = null;
+const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
+const OHLC_CACHE_TTL_MS = 30_000;
+const TWELVEDATA_TIMEOUT_MS = 12_000;
+const DEFAULT_LIVE_TIMEFRAMES = ["15min", "1h", "4h"];
 
 // ---------------------------------------------------------------------------
 // CORS & HTTP Helpers
@@ -951,6 +955,454 @@ ${contextSection}`;
 }
 
 // ---------------------------------------------------------------------------
+// Live-OHLC (Twelve Data) & deterministische Indikatoren (EMA, RSI, MACD, ATR)
+// ---------------------------------------------------------------------------
+
+function normalizeLiveTfLabel(interval) {
+  if (interval === "15min") return "15m";
+  if (interval === "5min") return "5m";
+  if (interval === "1min") return "1m";
+  return interval;
+}
+
+function calcEmaSeries(values, period) {
+  if (!Array.isArray(values) || values.length < period) return [];
+  const k = 2 / (period + 1);
+  let ema = values.slice(0, period).reduce((s, v) => s + v, 0) / period;
+  const out = new Array(values.length).fill(null);
+  out[period - 1] = ema;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+
+function calcRsi14(closes) {
+  const period = 14;
+  if (!Array.isArray(closes) || closes.length <= period) return null;
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff >= 0) gainSum += diff;
+    else lossSum -= diff;
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  for (let i = period + 1; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+  }
+  if (avgLoss === 0) return 100;
+  const rs = avgGain / avgLoss;
+  return Math.round((100 - 100 / (1 + rs)) * 10) / 10;
+}
+
+function calcMacd(closes) {
+  if (!Array.isArray(closes) || closes.length < 35) return null;
+  const ema12 = calcEmaSeries(closes, 12);
+  const ema26 = calcEmaSeries(closes, 26);
+  const macdLine = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (ema12[i] !== null && ema26[i] !== null) {
+      macdLine.push(ema12[i] - ema26[i]);
+    }
+  }
+  if (macdLine.length < 9) return null;
+  const signalSeries = calcEmaSeries(macdLine, 9);
+  const lastMacd = macdLine[macdLine.length - 1];
+  const lastSignal = signalSeries[signalSeries.length - 1];
+  if (lastSignal === null) return null;
+  return {
+    macd: roundSilver(lastMacd),
+    signal: roundSilver(lastSignal),
+    histogram: roundSilver(lastMacd - lastSignal),
+  };
+}
+
+function calcAtr14(bars) {
+  const period = 14;
+  if (!Array.isArray(bars) || bars.length <= period) return null;
+  const trs = [];
+  for (let i = 1; i < bars.length; i++) {
+    const cur = bars[i];
+    const prevClose = bars[i - 1].close;
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prevClose),
+      Math.abs(cur.low - prevClose)
+    );
+    trs.push(tr);
+  }
+  let atr = trs.slice(0, period).reduce((s, v) => s + v, 0) / period;
+  for (let i = period; i < trs.length; i++) {
+    atr = (atr * (period - 1) + trs[i]) / period;
+  }
+  return roundSilver(atr);
+}
+
+function detectSwingPivots(bars, lookback = 3) {
+  const pivots = [];
+  if (!Array.isArray(bars) || bars.length < lookback * 2 + 1) return pivots;
+
+  for (let i = lookback; i < bars.length - lookback; i++) {
+    let isHigh = true;
+    let isLow = true;
+    for (let j = i - lookback; j <= i + lookback; j++) {
+      if (j === i) continue;
+      if (bars[j].high >= bars[i].high) isHigh = false;
+      if (bars[j].low <= bars[i].low) isLow = false;
+    }
+    if (isHigh) {
+      pivots.push({ type: "H", time: bars[i].datetime, price: roundSilver(bars[i].high) });
+    }
+    if (isLow) {
+      pivots.push({ type: "L", time: bars[i].datetime, price: roundSilver(bars[i].low) });
+    }
+  }
+  return pivots.slice(-12);
+}
+
+export function computeIndicatorsForSeries(bars) {
+  if (!Array.isArray(bars) || bars.length === 0) return null;
+  const closes = bars.map((b) => b.close);
+  const last = bars[bars.length - 1];
+  const ema20Arr = calcEmaSeries(closes, 20);
+  const ema50Arr = calcEmaSeries(closes, 50);
+  const ema200Arr = calcEmaSeries(closes, 200);
+
+  const ema20 = ema20Arr.length ? roundSilver(ema20Arr[ema20Arr.length - 1]) : null;
+  const ema50 = ema50Arr.length ? roundSilver(ema50Arr[ema50Arr.length - 1]) : null;
+  const ema200 = ema200Arr.length ? roundSilver(ema200Arr[ema200Arr.length - 1]) : null;
+  const rsi14 = calcRsi14(closes);
+  const macd = calcMacd(closes);
+  const atr14 = calcAtr14(bars);
+
+  let emaTrend = "neutral";
+  if (ema20 !== null && ema50 !== null) {
+    if (last.close > ema20 && ema20 > ema50) emaTrend = "bullish";
+    else if (last.close < ema20 && ema20 < ema50) emaTrend = "bearish";
+    else emaTrend = "mixed";
+  }
+
+  const periodHigh = roundSilver(Math.max(...bars.map((b) => b.high)));
+  const periodLow = roundSilver(Math.min(...bars.map((b) => b.low)));
+
+  return {
+    lastClose: roundSilver(last.close),
+    lastTime: last.datetime,
+    barCount: bars.length,
+    periodHigh,
+    periodLow,
+    ema20,
+    ema50,
+    ema200,
+    emaTrend,
+    rsi14,
+    macd,
+    atr14,
+    pivots: detectSwingPivots(bars, 3),
+    recentCandles: bars.slice(-28).map((b) => ({
+      t: b.datetime,
+      o: roundSilver(b.open),
+      h: roundSilver(b.high),
+      l: roundSilver(b.low),
+      c: roundSilver(b.close),
+    })),
+  };
+}
+
+async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
+  const now = Date.now();
+  const cached = memoryOhlcCache.get(interval);
+  if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS) {
+    return cached.bars;
+  }
+
+  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(
+    "XAG/USD"
+  )}&interval=${encodeURIComponent(interval)}&outputsize=${outputsize}&format=JSON&apikey=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const res = await fetchWithTimeout(url, { method: "GET" }, TWELVEDATA_TIMEOUT_MS);
+  if (!res.ok) {
+    throw new Error(`Twelve Data HTTP ${res.status} für ${interval}`);
+  }
+  const data = await res.json();
+  if (data?.status === "error") {
+    throw new Error(`Twelve Data Fehler (${interval}): ${data.message || "Unbekannter Fehler"}`);
+  }
+  if (!Array.isArray(data?.values) || data.values.length === 0) {
+    throw new Error(`Keine OHLC-Daten von Twelve Data für ${interval} erhalten.`);
+  }
+
+  // Twelve Data liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste)
+  const bars = data.values
+    .map((v) => ({
+      datetime: String(v.datetime || ""),
+      open: Number(v.open),
+      high: Number(v.high),
+      low: Number(v.low),
+      close: Number(v.close),
+    }))
+    .filter(
+      (b) =>
+        Number.isFinite(b.open) &&
+        Number.isFinite(b.high) &&
+        Number.isFinite(b.low) &&
+        Number.isFinite(b.close) &&
+        b.close > 0
+    )
+    .reverse();
+
+  if (bars.length < 20) {
+    throw new Error(`Zu wenige gültige Kerzen für ${interval} (${bars.length}).`);
+  }
+
+  memoryOhlcCache.set(interval, { fetchedAt: now, bars });
+  return bars;
+}
+
+async function fetchLiveXagSnapshot(env, requestedTimeframes) {
+  const allowed = new Set(["1min", "5min", "15min", "30min", "1h", "4h", "1day"]);
+  const intervals =
+    Array.isArray(requestedTimeframes) && requestedTimeframes.length > 0
+      ? requestedTimeframes.filter((tf) => allowed.has(tf)).slice(0, 4)
+      : DEFAULT_LIVE_TIMEFRAMES;
+
+  const finalIntervals = intervals.length > 0 ? intervals : DEFAULT_LIVE_TIMEFRAMES;
+
+  const results = await Promise.all(
+    finalIntervals.map(async (interval) => {
+      const bars = await fetchTwelveDataSeries(env.TWELVEDATA_API_KEY, interval, 90);
+      const metrics = computeIndicatorsForSeries(bars);
+      return {
+        interval,
+        label: normalizeLiveTfLabel(interval),
+        metrics,
+      };
+    })
+  );
+
+  const livePrice = results[0]?.metrics?.lastClose ?? null;
+  return {
+    fetchedAt: new Date().toISOString(),
+    symbol: "XAGUSD",
+    livePrice,
+    series: results,
+  };
+}
+
+function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas) {
+  const contextBlock = previousContext
+    ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der Kurs eine Schlüsselmarke gebrochen hat):\n${
+        typeof previousContext === "string"
+          ? previousContext
+          : JSON.stringify(previousContext, null, 2)
+      }\n`
+    : "\nKein vorheriger Kontext übergeben – erstelle eine frische Erstzählung.\n";
+
+  const noteBlock = note ? `\nNOTIZ DES TRADERS:\n${note}\n` : "";
+
+  const hasImages = Array.isArray(imageMetas) && imageMetas.length > 0;
+  const imagesBlock = hasImages
+    ? `\nZUSÄTZLICH ANGEHÄNGTE TRADINGVIEW-CHARTS (inkl. ggf. Croc 3.0 Lochstreifen):\n${imageMetas
+        .map((m, i) => `- Bild ${i + 1}: Timeframe="${m.timeframe || m.label}" · Titel="${m.title || m.label}"`)
+        .join("\n")}\nKombiniere die 100 % exakten Live-OHLC-Preise/Pivots mit den visuellen Croc 3.0 Lochstreifen-Signalen aus den angehängten Charts!\n`
+    : "";
+
+  const compactSeries = liveSnapshot.series.map((s) => ({
+    timeframe: s.label,
+    lastClose: s.metrics.lastClose,
+    lastTime: s.metrics.lastTime,
+    periodHigh: s.metrics.periodHigh,
+    periodLow: s.metrics.periodLow,
+    ema20: s.metrics.ema20,
+    ema50: s.metrics.ema50,
+    emaTrend: s.metrics.emaTrend,
+    rsi14: s.metrics.rsi14,
+    macd: s.metrics.macd,
+    atr14: s.metrics.atr14,
+    detectedSwingPivots: s.metrics.pivots,
+    last28Candles: s.metrics.recentCandles,
+  }));
+
+  return `Du bist ein hochspezialisierter technischer Analyst für **Silber (XAGUSD)** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
+
+AUFGABE:
+Analysiere den aktuellen Silberpreis (**XAGUSD**, exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über die Zeitebenen ${liveSnapshot.series
+    .map((s) => s.label)
+    .join(", ")}.
+Führe eine strenge **Top-Down Multi-Timeframe-Synthese** durch (höheres Timeframe für übergeordnete Wellenstruktur & Haupt-Pivots, niedrigeres Timeframe für Sub-Wellen, Timing & enge Invalidierung).
+Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
+
+EXAKTE PIVOTS FÜR DETERMINISTISCHE FIBONACCI-BERECHNUNG:
+Nutze für jede Zählung die exakten Preise aus den OHLC-Daten / Swing-Pivots (3 Nachkommastellen):
+- "swingA": Startpunkt des Bezugs-Swings
+- "swingB": Endpunkt des Bezugs-Swings
+- "swingC": Optionaler Endpunkt der Korrektur für Extensions, sonst null.
+
+LIVE-MARKTDATEN (XAGUSD):
+${JSON.stringify(compactSeries)}
+${contextBlock}${noteBlock}${imagesBlock}
+ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtext außerhalb des JSON) nach exakt diesem Schema:
+{
+  "symbol": "XAGUSD",
+  "detectedPrice": ${liveSnapshot.livePrice || 31.45},
+  "detectedTimeframes": ${JSON.stringify(liveSnapshot.series.map((s) => s.label))},
+  "marketBias": "bullish" | "bearish" | "neutral",
+  "summary": "Prägnante deutsche Gesamteinschätzung (2-4 Sätze) zur aktuellen XAGUSD-Wellenlage inkl. Multi-Timeframe-Synthese.",
+  "indicatorSignals": {
+    "crocSummary": "Kurze deutsche Auswertung der Indikatorlage (EMA 20/50, RSI 14, MACD-Momentum/Divergenz, ATR – plus Croc 3.0 Lochstreifen falls Chartbild angehängt).",
+    "timeframeAlignment": "z. B. 4h/1h bullish + 15m Pullback in EMA20-Support",
+    "fiboConfluence": "Konkrete Konfluenz zwischen EMA-/Indikatorzonen (bzw. Croc 3.0) und den Fibonacci-Retracements/-Extensions."
+  },
+  "counts": [
+    {
+      "rank": 1,
+      "probability": 55,
+      "bias": "bullish" | "bearish" | "neutral",
+      "wavePhase": "z. B. Welle (iii) von 3 im Aufwärtsimpuls",
+      "degree": "z. B. Minor / Intermediate",
+      "reasoning": "Konkrete technische Begründung auf Deutsch (Wellenregeln, Struktur, Multi-Timeframe-Abgleich, RSI/MACD/EMA-Konfluenz).",
+      "invalidation": 29.85,
+      "invalidationReason": "Kurze Begründung der Invalidierungsmarke.",
+      "targets": [
+        { "label": "Ziel 1 (Welle iii)", "price": 32.90 },
+        { "label": "Ziel 2 (Welle v)", "price": 34.20 }
+      ],
+      "pivots": {
+        "swingA": 28.40,
+        "swingB": 31.80,
+        "swingC": 30.10,
+        "pivotDescription": "A = Tief Welle 1 (28.40), B = Hoch Welle 1 (31.80), C = Tief Welle 2 (30.10)"
+      }
+    }
+  ],
+  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) für die nächste XAGUSD-Analyse inkl. Primärzählung, exaktem Live-Kurs, Schlüssel-Pivots und Invalidierung."
+}`;
+}
+
+async function handleAnalyzeLive(request, env) {
+  if (!env.GEMINI_API_KEY) {
+    return jsonResponse(
+      { ok: false, error: "Server-Konfigurationsfehler: Secret GEMINI_API_KEY ist nicht gesetzt." },
+      500,
+      request,
+      env
+    );
+  }
+  if (!env.TWELVEDATA_API_KEY) {
+    return jsonResponse(
+      {
+        ok: false,
+        error:
+          "Live-Daten noch nicht aktiviert: Bitte Secret TWELVEDATA_API_KEY im Worker setzen (kostenlos auf twelvedata.com).",
+      },
+      500,
+      request,
+      env
+    );
+  }
+
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  // Optionale Croc-3.0-Screenshots für Hybrid-Analyse
+  let images = [];
+  if (Array.isArray(body?.images) && body.images.length > 0) {
+    try {
+      images = parseIncomingImages(body.images);
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err.message }, 400, request, env);
+    }
+  }
+
+  const previousContext = body?.previousContext || null;
+  const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
+
+  try {
+    const liveSnapshot = await fetchLiveXagSnapshot(env, body?.timeframes);
+    const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
+
+    const parts = [{ text: promptText }];
+    for (const img of images) {
+      parts.push({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.data,
+        },
+      });
+    }
+
+    const { modelUsed, rawText } = await callGeminiWithFailover(env, [{ role: "user", parts }]);
+    const parsedJson = extractJsonObject(rawText);
+    const analysis = normalizeAnalysis(parsedJson);
+
+    // Exakten Live-Kurs aus Twelve Data übernehmen
+    if (liveSnapshot.livePrice) {
+      analysis.detectedPrice = liveSnapshot.livePrice;
+    }
+    if (analysis.detectedTimeframes.length === 0) {
+      analysis.detectedTimeframes = liveSnapshot.series.map((s) => s.label);
+    }
+
+    const liveMetrics = liveSnapshot.series.map((s) => ({
+      timeframe: s.label,
+      lastClose: s.metrics.lastClose,
+      ema20: s.metrics.ema20,
+      ema50: s.metrics.ema50,
+      emaTrend: s.metrics.emaTrend,
+      rsi14: s.metrics.rsi14,
+      macdHist: s.metrics.macd?.histogram ?? null,
+      atr14: s.metrics.atr14,
+    }));
+
+    const entry = {
+      id: generateEntryId(),
+      createdAt: new Date().toISOString(),
+      symbol: "XAGUSD",
+      source: images.length > 0 ? "live-hybrid" : "live-ohlc",
+      modelUsed,
+      imageCount: images.length,
+      imageLabels: images.map((i) => i.label),
+      images: images.map(({ timeframe, title, label, thumbnail }) => ({
+        timeframe,
+        title,
+        label,
+        thumbnail: thumbnail || null,
+      })),
+      liveMetrics,
+      note,
+      usedPreviousContext: Boolean(previousContext),
+      analysis,
+    };
+
+    const existing = await loadHistory(env);
+    await saveHistory(env, [entry, ...existing]);
+
+    return jsonResponse({ ok: true, entry }, 200, request, env);
+  } catch (err) {
+    console.error("AnalyzeLive error:", err);
+    return jsonResponse(
+      { ok: false, error: err.message || "Live-Analyse fehlgeschlagen." },
+      502,
+      request,
+      env
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Worker Entrypoint
 // ---------------------------------------------------------------------------
 
@@ -973,6 +1425,7 @@ export default {
           service: "Silber EW & Fibo Pilot Worker",
           symbol: "XAGUSD",
           kvBound: Boolean(env.EW_HISTORY),
+          twelveDataConfigured: Boolean(env.TWELVEDATA_API_KEY),
           timestamp: new Date().toISOString(),
         },
         200,
@@ -989,6 +1442,10 @@ export default {
 
     if (request.method === "POST" && pathname === "/analyze") {
       return handleAnalyze(request, env);
+    }
+
+    if (request.method === "POST" && pathname === "/analyze-live") {
+      return handleAnalyzeLive(request, env);
     }
 
     if (request.method === "POST" && pathname === "/chat") {

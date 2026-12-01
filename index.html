@@ -106,25 +106,63 @@
           </div>
         </section>
 
-        <!-- Chart Intake Card -->
+        <!-- Chart Intake & 1-Click Live Analysis Card -->
         <section class="card intake-card" aria-labelledby="intakeHeading">
           <div class="card-header">
             <div>
-              <h2 id="intakeHeading">Chart-Eingang (XAGUSD)</h2>
-              <p class="muted-sm">1–6 Charts · Upload, Kamera, Strg/Cmd+V oder Smartphone-Teilen</p>
+              <h2 id="intakeHeading">XAGUSD Analyse starten</h2>
+              <p class="muted-sm">1-Klick Live-Daten (15m + 1h + 4h) oder optional mit TradingView-Screenshot inkl. Croc 3.0</p>
             </div>
             <span id="queueCountBadge" class="pill pill-muted">0 Bilder</span>
+          </div>
+
+          <!-- Primary 1-Click Live OHLC / Hybrid CTA -->
+          <div class="live-analyze-box">
+            <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
+              <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
+              <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD (15m + 1h + 4h)</span>
+            </button>
+            <p id="liveAnalyzeSub" class="muted-sm live-analyze-sub">
+              Holt exakte Live-Kerzen + EMA 20/50, RSI(14), MACD &amp; ATR direkt im Worker – kein Screenshot nötig. Angehängte Croc-3.0-Charts werden automatisch mitkombiniert.
+            </p>
+          </div>
+
+          <!-- Optional Note & Context Continuity -->
+          <div class="field-group">
+            <label for="noteInput" class="field-label">Optionale Notiz (z. B. Fokus, News-Event, Croc-Beobachtung)</label>
+            <input
+              type="text"
+              id="noteInput"
+              class="input"
+              maxlength="400"
+              placeholder="z. B. Prüfe ob Welle 2 abgeschlossen ist..."
+            />
+          </div>
+
+          <div class="context-box">
+            <label class="checkbox-row" for="useContextCheckbox">
+              <input type="checkbox" id="useContextCheckbox" checked />
+              <span>
+                <strong>Vorherigen XAGUSD-Kontext automatisch übernehmen</strong>
+                <small id="contextPreviewText" class="context-preview">Kein vorheriger Verlauf vorhanden – Erstzählung wird erstellt.</small>
+              </span>
+            </label>
           </div>
 
           <!-- Hidden File Inputs -->
           <input type="file" id="fileInput" accept="image/*" multiple class="sr-only" />
           <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr-only" />
 
+          <!-- Optional Screenshot / Croc 3.0 Fallback -->
+          <div class="croc-fallback-divider">
+            <span>Optional: TradingView-Screenshot inkl. Croc 3.0 ergänzen</span>
+          </div>
+
           <!-- Dropzone -->
-          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Chart-Bilder hier ablegen oder klicken zum Auswählen">
-            <div class="dropzone-icon" aria-hidden="true">⬆</div>
-            <div class="dropzone-title">Charts ablegen oder <kbd>Strg</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd> drücken</div>
-            <div class="dropzone-sub">PNG, JPG oder WebP · automatische Komprimierung für schnellen Mobile-Upload</div>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Optionalen Chart-Screenshot hier ablegen oder klicken">
+            <div class="dropzone-icon" aria-hidden="true">📸</div>
+            <div class="dropzone-title">TV-Screenshot ablegen oder <kbd>⌘</kbd>/<kbd>Strg</kbd>+<kbd>V</kbd> drücken</div>
+            <div class="dropzone-sub">Tipp am Mac: <kbd>⌘</kbd>+<kbd>⇧</kbd>+<kbd>⌃</kbd>+<kbd>4</kbd> → hier <kbd>⌘</kbd>+<kbd>V</kbd> · kombiniert Croc 3.0 mit Live-Daten oder analysiert pur</div>
           </div>
 
           <!-- Quick Intake Buttons -->
@@ -146,34 +184,11 @@
           <!-- Queued Images Preview -->
           <div id="imageQueue" class="image-queue hidden" aria-live="polite"></div>
 
-          <!-- Optional Note -->
-          <div class="field-group">
-            <label for="noteInput" class="field-label">Optionale Notiz (z. B. Fokus, Zeitebene, News-Event)</label>
-            <input
-              type="text"
-              id="noteInput"
-              class="input"
-              maxlength="400"
-              placeholder="z. B. Prüfe ob Welle 2 bei 30.80 abgeschlossen ist..."
-            />
-          </div>
-
-          <!-- Context Continuity Toggle -->
-          <div class="context-box">
-            <label class="checkbox-row" for="useContextCheckbox">
-              <input type="checkbox" id="useContextCheckbox" checked />
-              <span>
-                <strong>Vorherigen XAGUSD-Kontext automatisch übernehmen</strong>
-                <small id="contextPreviewText" class="context-preview">Kein vorheriger Verlauf vorhanden – Erstzählung wird erstellt.</small>
-              </span>
-            </label>
-          </div>
-
-          <!-- Analyze CTA -->
-          <div class="analyze-row">
-            <button type="button" id="analyzeBtn" class="btn btn-primary btn-lg" disabled>
+          <!-- Pure Vision-Only Fallback CTA (nur sichtbar wenn Bilder in Queue) -->
+          <div id="visionOnlyRow" class="analyze-row hidden">
+            <button type="button" id="analyzeBtn" class="btn btn-secondary btn-lg" disabled>
               <span id="analyzeBtnSpinner" class="spinner hidden" aria-hidden="true"></span>
-              <span id="analyzeBtnLabel">XAGUSD analysieren (Top-3 EW + Fibos)</span>
+              <span id="analyzeBtnLabel">Nur Chart-Bild(er) analysieren (ohne Live-OHLC)</span>
             </button>
           </div>
         </section>
@@ -193,6 +208,9 @@
           </div>
 
           <div class="summary-box" id="resultSummary"></div>
+
+          <!-- Live OHLC Indikator-Kennzahlen (15m / 1h / 4h) -->
+          <div id="resultLiveMetrics" class="live-metrics-section hidden"></div>
 
           <!-- Synchronisierte Chart-Vorschauen (z. B. 15m & 1h Dual-Chart) -->
           <div id="resultSnapshots" class="snapshots-section hidden"></div>

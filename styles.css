@@ -520,6 +520,74 @@ kbd {
 }
 
 /* Dropzone & Intake */
+.live-analyze-box {
+  margin-bottom: 14px;
+}
+
+.live-analyze-sub {
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.croc-fallback-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--text-muted);
+  font-size: 0.77rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.croc-fallback-divider::before,
+.croc-fallback-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Live OHLC Metrics Strip */
+.live-metrics-section {
+  margin-bottom: 14px;
+}
+
+.live-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.live-metric-card {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 0.8rem;
+}
+
+.live-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.live-metric-rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.live-metric-rows strong {
+  color: var(--text-primary);
+}
+
 .dropzone {
   border: 1.5px dashed var(--border-strong);
   background: rgba(11, 18, 32, 0.72);
