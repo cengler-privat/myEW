@@ -24,7 +24,7 @@ const state = {
   chatIncludeContext: true,
   tvSymbol: "OANDA:XAGUSD",
   tvInterval: "60",
-  tvHeight: 540,
+  tvHeight: 600,
   tvCollapsed: false,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
@@ -1316,36 +1316,32 @@ function wireEventListeners() {
     }
   });
 
-  // Stufenloses Ziehen der Chart-Höhe (Maus & Touch)
+  // Stufenloses Ziehen der Chart-Höhe (Maus auf Mac & Touch auf Mobile)
   el.tvResizeHandle.addEventListener("pointerdown", (startEvent) => {
     startEvent.preventDefault();
     const startY = startEvent.clientY;
     const startHeight = state.tvHeight;
     el.tvWidgetWrap.classList.add("tv-resizing");
-    el.tvResizeHandle.setPointerCapture(startEvent.pointerId);
+    document.body.style.cursor = "ns-resize";
 
     const onMove = (moveEvent) => {
       const deltaY = moveEvent.clientY - startY;
-      state.tvHeight = Math.min(960, Math.max(280, Math.round(startHeight + deltaY)));
+      state.tvHeight = Math.min(980, Math.max(320, Math.round(startHeight + deltaY)));
       applyTvHeight();
     };
 
-    const onUp = (upEvent) => {
+    const onUp = () => {
       el.tvWidgetWrap.classList.remove("tv-resizing");
-      try {
-        el.tvResizeHandle.releasePointerCapture(upEvent.pointerId);
-      } catch {
-        // ignore
-      }
-      el.tvResizeHandle.removeEventListener("pointermove", onMove);
-      el.tvResizeHandle.removeEventListener("pointerup", onUp);
-      el.tvResizeHandle.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       saveSettings();
     };
 
-    el.tvResizeHandle.addEventListener("pointermove", onMove);
-    el.tvResizeHandle.addEventListener("pointerup", onUp);
-    el.tvResizeHandle.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   });
 }
 
@@ -1355,9 +1351,14 @@ function wireEventListeners() {
 
 function applyTvHeight() {
   el.tvWidgetContainer.style.height = `${state.tvHeight}px`;
+  const innerWidget = el.tvWidgetContainer.querySelector(".tradingview-widget-container__widget");
+  if (innerWidget) innerWidget.style.height = "100%";
+  const iframe = el.tvWidgetContainer.querySelector("iframe");
+  if (iframe) iframe.style.height = "100%";
+
   el.tvSizeGroup.querySelectorAll("[data-tv-height]").forEach((btn) => {
     const h = Number(btn.getAttribute("data-tv-height"));
-    btn.classList.toggle("active", Math.abs(h - state.tvHeight) <= 20);
+    btn.classList.toggle("active", Math.abs(h - state.tvHeight) <= 25);
   });
 }
 
