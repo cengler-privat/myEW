@@ -61,6 +61,8 @@ const state = {
   history: [],
   activeEntryId: null,
   isAnalyzing: false,
+  analyzeStartedAt: 0,
+  analyzeElapsedTimerId: null,
   isSyncing: false,
   nextLiveAvailableAt: 0,
   liveCooldownTimerId: null,
@@ -618,6 +620,31 @@ function restoreLiveCooldown() {
   }
 }
 
+function startAnalyzeStopwatch() {
+  stopAnalyzeStopwatch();
+  state.analyzeStartedAt = Date.now();
+  state.analyzeElapsedTimerId = setInterval(() => {
+    if (state.isAnalyzing) {
+      updateAnalyzeButtonState();
+    }
+  }, 1000);
+}
+
+function stopAnalyzeStopwatch() {
+  if (state.analyzeElapsedTimerId) {
+    clearInterval(state.analyzeElapsedTimerId);
+    state.analyzeElapsedTimerId = null;
+  }
+  state.analyzeStartedAt = 0;
+}
+
+function formatElapsedMs(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+
 function updateAnalyzeButtonState() {
   const configured = isConfigured();
   const qLen = state.queue.length;
@@ -636,12 +663,15 @@ function updateAnalyzeButtonState() {
   el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
   el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
   if (state.isAnalyzing) {
+    const elapsed = state.analyzeStartedAt
+      ? ` · ${formatElapsedMs(Date.now() - state.analyzeStartedAt)}`
+      : "";
     el.liveAnalyzeLabel.textContent =
       state.aiDepth === "deep"
-        ? `Pro-Analyse (${modeCfg.short}) läuft…`
+        ? `Tief-Analyse (${modeCfg.short}) läuft${elapsed}`
         : qLen > 0
-        ? `Analysiere ${modeCfg.label} (${modeCfg.short}) + Croc-Chart(s)…`
-        : `Hole ${modeCfg.short} Spot-Kerzen & analysiere…`;
+        ? `Analysiere ${modeCfg.label} + Chart${elapsed}`
+        : `Analysiere ${modeCfg.short}${elapsed}`;
   } else if (remainingMs > 0) {
     el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
@@ -830,6 +860,7 @@ async function runLiveAnalysis() {
   el.liveErrorBox.classList.add("hidden");
   el.liveErrorBox.textContent = "";
   state.isAnalyzing = true;
+  startAnalyzeStopwatch();
   updateAnalyzeButtonState();
 
   try {
@@ -908,6 +939,7 @@ async function runLiveAnalysis() {
     showToast(`Live-Analyse fehlgeschlagen: ${err.message}`, "err");
   } finally {
     state.isAnalyzing = false;
+    stopAnalyzeStopwatch();
     updateAnalyzeButtonState();
   }
 }
@@ -916,6 +948,7 @@ async function runAnalysis() {
   if (state.isAnalyzing || state.queue.length === 0) return;
 
   state.isAnalyzing = true;
+  startAnalyzeStopwatch();
   updateAnalyzeButtonState();
 
   try {
@@ -973,6 +1006,7 @@ async function runAnalysis() {
     showToast(`Analyse fehlgeschlagen: ${err.message}`, "err");
   } finally {
     state.isAnalyzing = false;
+    stopAnalyzeStopwatch();
     updateAnalyzeButtonState();
   }
 }

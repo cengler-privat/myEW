@@ -20,8 +20,8 @@ const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v3";
 const MAX_HISTORY_ITEMS = 50;
 const MAX_IMAGES_PER_REQUEST = 6;
 const MAX_BASE64_BYTES_PER_IMAGE = 6 * 1024 * 1024; // ~6 MB pro Bild
-const GEMINI_TIMEOUT_MS = 35_000;
-const GEMINI_DEEP_TIMEOUT_MS = 55_000;
+const GEMINI_TIMEOUT_MS = 28_000;
+const GEMINI_DEEP_TIMEOUT_MS = 35_000;
 const MODELS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 Stunden
 
 const RETRACEMENT_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 0.886];
