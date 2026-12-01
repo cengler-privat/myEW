@@ -413,13 +413,26 @@ async function callGeminiWithFailover(env, contents, options = {}) {
   const lastKey = aiDepth === "deep" ? LAST_MODEL_KEY_DEEP : LAST_MODEL_KEY_FAST;
   const models = await discoverGeminiModels(env, aiDepth);
   const errors = [];
+  const attempts = [];
 
   for (const modelName of models) {
+    const t0 = Date.now();
+    const thinkingCfg = getThinkingConfigForModel(modelName, aiDepth);
     try {
+      let usedThinking = Boolean(thinkingCfg);
       let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true, options);
 
       // Bei HTTP 400 einmal sauber ohne thinkingConfig wiederholen
-      if (res.status === 400 && getThinkingConfigForModel(modelName, aiDepth)) {
+      if (res.status === 400 && thinkingCfg) {
+        attempts.push({
+          model: modelName,
+          thinkingConfig: thinkingCfg,
+          status: 400,
+          durationMs: Date.now() - t0,
+          ok: false,
+          note: "Retry ohne thinkingConfig",
+        });
+        usedThinking = false;
         res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false, options);
       }
 
@@ -432,9 +445,26 @@ async function callGeminiWithFailover(env, contents, options = {}) {
             .trim() || "";
 
         if (!text) {
-          errors.push(`${modelName}: Leere Antwort von Gemini`);
+          const msg = "Leere Antwort von Gemini";
+          errors.push(`${modelName}: ${msg}`);
+          attempts.push({
+            model: modelName,
+            thinkingConfig: usedThinking ? thinkingCfg : null,
+            status: res.status,
+            durationMs: Date.now() - t0,
+            ok: false,
+            error: msg,
+          });
           continue;
         }
+
+        attempts.push({
+          model: modelName,
+          thinkingConfig: usedThinking ? thinkingCfg : null,
+          status: res.status,
+          durationMs: Date.now() - t0,
+          ok: true,
+        });
 
         // Letztes funktionierendes Modell pro Tier cachen
         // Im Deep-Modus nur echte Pro-Modelle cachen, damit Pro beim nächsten Mal wieder probiert wird
@@ -451,11 +481,30 @@ async function callGeminiWithFailover(env, contents, options = {}) {
             ? `Fallback auf ${modelName} (zuvor: ${errors.slice(0, 2).join(" | ")})`
             : null;
 
-        return { modelUsed: modelName, rawText: text, failoverNote };
+        return {
+          modelUsed: modelName,
+          rawText: text,
+          failoverNote,
+          trace: {
+            aiDepth,
+            discoveredModels: models,
+            cachedLastModel: memoryLastWorkingModel[aiDepth],
+            attempts,
+          },
+        };
       }
 
       const errBody = await res.text().catch(() => "");
-      errors.push(`${modelName}: HTTP ${res.status} ${errBody.slice(0, 160)}`);
+      const shortErr = errBody.slice(0, 180);
+      errors.push(`${modelName}: HTTP ${res.status} ${shortErr}`);
+      attempts.push({
+        model: modelName,
+        thinkingConfig: usedThinking ? thinkingCfg : null,
+        status: res.status,
+        durationMs: Date.now() - t0,
+        ok: false,
+        error: shortErr,
+      });
 
       // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx
       if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
@@ -464,21 +513,44 @@ async function callGeminiWithFailover(env, contents, options = {}) {
 
       // Bei Auth-Fehlern (401/403) sofort abbrechen
       if (res.status === 401 || res.status === 403) {
-        throw new Error(`Gemini API Auth-Fehler (HTTP ${res.status}): Bitte GEMINI_API_KEY prüfen.`);
+        const authErr = new Error(`Gemini API Auth-Fehler (HTTP ${res.status}): Bitte GEMINI_API_KEY prüfen.`);
+        authErr.trace = { aiDepth, discoveredModels: models, attempts };
+        throw authErr;
       }
     } catch (err) {
       if (err.name === "AbortError") {
-        errors.push(`${modelName}: Timeout nach ${GEMINI_TIMEOUT_MS / 1000}s`);
+        const timeoutSec = Math.round(
+          (aiDepth === "deep" ? GEMINI_DEEP_TIMEOUT_MS : GEMINI_TIMEOUT_MS) / 1000
+        );
+        errors.push(`${modelName}: Timeout nach ${timeoutSec}s`);
+        attempts.push({
+          model: modelName,
+          thinkingConfig: thinkingCfg,
+          status: "TIMEOUT",
+          durationMs: Date.now() - t0,
+          ok: false,
+          error: `Timeout nach ${timeoutSec}s`,
+        });
         continue;
       }
       if (err.message.includes("Auth-Fehler")) {
         throw err;
       }
       errors.push(`${modelName}: ${err.message}`);
+      attempts.push({
+        model: modelName,
+        thinkingConfig: thinkingCfg,
+        status: "ERR",
+        durationMs: Date.now() - t0,
+        ok: false,
+        error: err.message,
+      });
     }
   }
 
-  throw new Error(`Alle Gemini-Modelle fehlgeschlagen: ${errors.join(" | ")}`);
+  const finalErr = new Error(`Alle Gemini-Modelle fehlgeschlagen: ${errors.join(" | ")}`);
+  finalErr.trace = { aiDepth, discoveredModels: models, attempts };
+  throw finalErr;
 }
 
 // ---------------------------------------------------------------------------
@@ -782,6 +854,7 @@ async function handleAnalyze(request, env) {
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const source = typeof body?.source === "string" ? body.source.trim().slice(0, 40) : "pwa";
   const aiDepth = body?.aiDepth === "deep" ? "deep" : "fast";
+  const includeDebug = body?.debug === true;
 
   const promptText = buildElliottWavePrompt(previousContext, note, images);
 
@@ -796,7 +869,7 @@ async function handleAnalyze(request, env) {
   }
 
   try {
-    const { modelUsed, rawText, failoverNote } = await callGeminiWithFailover(
+    const { modelUsed, rawText, failoverNote, trace } = await callGeminiWithFailover(
       env,
       [{ role: "user", parts }],
       { aiDepth }
@@ -835,11 +908,20 @@ async function handleAnalyze(request, env) {
     const existing = await loadHistory(env);
     await saveHistory(env, [entry, ...existing]);
 
-    return jsonResponse({ ok: true, entry }, 200, request, env);
+    return jsonResponse(
+      { ok: true, entry, ...(includeDebug ? { debug: trace } : {}) },
+      200,
+      request,
+      env
+    );
   } catch (err) {
     console.error("Analyze error:", err);
     return jsonResponse(
-      { ok: false, error: err.message || "Analyse fehlgeschlagen." },
+      {
+        ok: false,
+        error: err.message || "Analyse fehlgeschlagen.",
+        ...(includeDebug && err.trace ? { debug: err.trace } : {}),
+      },
       502,
       request,
       env
@@ -1409,9 +1491,12 @@ async function handleAnalyzeLive(request, env) {
   const rawMode = String(body?.analysisMode || "standard").toLowerCase();
   const analysisMode = ["intraday", "standard", "macro"].includes(rawMode) ? rawMode : "standard";
   const aiDepth = body?.aiDepth === "deep" ? "deep" : "fast";
+  const includeDebug = body?.debug === true;
 
   try {
+    const tLive0 = Date.now();
     const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes);
+    const ohlcMs = Date.now() - tLive0;
     const promptText = buildLiveElliottWavePrompt(
       liveSnapshot,
       previousContext,
@@ -1430,7 +1515,7 @@ async function handleAnalyzeLive(request, env) {
       });
     }
 
-    const { modelUsed, rawText, failoverNote } = await callGeminiWithFailover(
+    const { modelUsed, rawText, failoverNote, trace } = await callGeminiWithFailover(
       env,
       [{ role: "user", parts }],
       { aiDepth }
@@ -1491,6 +1576,17 @@ async function handleAnalyzeLive(request, env) {
         entry,
         cooldownSec: Math.round(LIVE_COOLDOWN_MS / 1000),
         nextLiveAvailableAt,
+        ...(includeDebug
+          ? {
+              debug: {
+                provider: liveSnapshot.provider,
+                ohlcMs,
+                timeframes: liveSnapshot.series.map((s) => s.label),
+                analysisMode,
+                ...trace,
+              },
+            }
+          : {}),
       },
       200,
       request,
@@ -1507,6 +1603,7 @@ async function handleAnalyzeLive(request, env) {
         error: msg,
         retryAfterSec,
         nextLiveAvailableAt: isRateLimit ? Date.now() + LIVE_COOLDOWN_MS : null,
+        ...(includeDebug && err.trace ? { debug: err.trace } : {}),
       },
       isRateLimit ? 429 : 502,
       request,

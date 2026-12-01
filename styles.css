@@ -1954,6 +1954,28 @@ kbd {
   border-color: rgba(244, 63, 94, 0.6);
 }
 
+/* Debug Log Panel */
+.debug-panel {
+  margin-top: 16px;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.debug-log-output {
+  margin: 0;
+  padding: 12px;
+  background: #060911;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 480px) {
   .hide-xs {

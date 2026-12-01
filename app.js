@@ -36,6 +36,8 @@ const state = {
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
   aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
+  debugMode: false,
+  debugLogs: [],
   ewScenarioRank: 1,
   ewShowFibos: true,
   ewShowEma: true,
@@ -138,8 +140,14 @@ const el = {
   workerUrlInput: document.getElementById("workerUrlInput"),
   appTokenInput: document.getElementById("appTokenInput"),
   toggleTokenBtn: document.getElementById("toggleTokenBtn"),
+  debugModeCheckbox: document.getElementById("debugModeCheckbox"),
   testConnectionBtn: document.getElementById("testConnectionBtn"),
   testConnectionStatus: document.getElementById("testConnectionStatus"),
+
+  debugLogPanel: document.getElementById("debugLogPanel"),
+  debugLogOutput: document.getElementById("debugLogOutput"),
+  copyDebugLogBtn: document.getElementById("copyDebugLogBtn"),
+  clearDebugLogBtn: document.getElementById("clearDebugLogBtn"),
 
   lightboxModal: document.getElementById("lightboxModal"),
   lightboxDialog: document.getElementById("lightboxDialog"),
@@ -341,6 +349,9 @@ function loadSettings() {
     if (parsed.aiDepth === "fast" || parsed.aiDepth === "deep") {
       state.aiDepth = parsed.aiDepth;
     }
+    if (typeof parsed.debugMode === "boolean") {
+      state.debugMode = parsed.debugMode;
+    }
     if (typeof parsed.ewShowFibos === "boolean") {
       state.ewShowFibos = parsed.ewShowFibos;
     }
@@ -366,10 +377,33 @@ function saveSettings() {
       chartMode: state.chartMode,
       liveMode: state.liveMode,
       aiDepth: state.aiDepth,
+      debugMode: state.debugMode,
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
     })
   );
+}
+
+function updateDebugUI() {
+  el.debugLogPanel.classList.toggle("hidden", !state.debugMode);
+  if (state.debugLogs.length === 0) {
+    el.debugLogOutput.textContent = "Debug-Logging aktiv. Starte eine Analyse, um Modell-Auswahl, Versuche & Zeiten zu sehen.";
+  } else {
+    el.debugLogOutput.textContent = state.debugLogs.join("\n\n");
+    el.debugLogOutput.scrollTop = el.debugLogOutput.scrollHeight;
+  }
+}
+
+function appendDebugLog(title, details) {
+  if (!state.debugMode) return;
+  const ts = formatTimeHms(new Date());
+  const body =
+    typeof details === "string" ? details : JSON.stringify(details, null, 2);
+  state.debugLogs.push(`[${ts}] ${title}\n${body}`);
+  if (state.debugLogs.length > 25) {
+    state.debugLogs = state.debugLogs.slice(-25);
+  }
+  updateDebugUI();
 }
 
 function isConfigured() {
@@ -803,6 +837,7 @@ async function runLiveAnalysis() {
     const payload = {
       analysisMode: state.liveMode,
       aiDepth: state.aiDepth,
+      debug: state.debugMode,
       timeframes: modeCfg.timeframes,
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
@@ -816,10 +851,25 @@ async function runLiveAnalysis() {
       note: el.noteInput.value.trim(),
     };
 
+    appendDebugLog("POST /analyze-live → Request", {
+      analysisMode: payload.analysisMode,
+      aiDepth: payload.aiDepth,
+      timeframes: payload.timeframes,
+      imageCount: payload.images.length,
+      hasContext: Boolean(payload.previousContext),
+    });
+
     const data = await apiFetch("/analyze-live", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    });
+
+    appendDebugLog("POST /analyze-live ← OK", {
+      modelUsed: data?.entry?.modelUsed,
+      aiDepth: data?.entry?.aiDepth,
+      failoverNote: data?.entry?.failoverNote,
+      debug: data?.debug || null,
     });
 
     if (data?.entry) {
@@ -843,6 +893,11 @@ async function runLiveAnalysis() {
     }
   } catch (err) {
     console.error("Live analysis error:", err);
+    appendDebugLog("POST /analyze-live ← ERROR", {
+      status: err.status || null,
+      error: err.message,
+      debug: err.data?.debug || null,
+    });
     el.liveErrorBox.textContent = `Live-Analyse fehlgeschlagen: ${err.message}`;
     el.liveErrorBox.classList.remove("hidden");
     if (err.data?.nextLiveAvailableAt) {
@@ -877,13 +932,27 @@ async function runAnalysis() {
       previousContext: buildPreviousContextPayload(),
       note: el.noteInput.value.trim(),
       aiDepth: state.aiDepth,
+      debug: state.debugMode,
       source: hasShareTargetImage ? "share-target" : "pwa",
     };
+
+    appendDebugLog("POST /analyze → Request", {
+      aiDepth: payload.aiDepth,
+      imageCount: payload.images.length,
+      hasContext: Boolean(payload.previousContext),
+    });
 
     const data = await apiFetch("/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    });
+
+    appendDebugLog("POST /analyze ← OK", {
+      modelUsed: data?.entry?.modelUsed,
+      aiDepth: data?.entry?.aiDepth,
+      failoverNote: data?.entry?.failoverNote,
+      debug: data?.debug || null,
     });
 
     if (data?.entry) {
@@ -1334,6 +1403,7 @@ function renderHistory() {
 function openSettingsModal() {
   el.workerUrlInput.value = state.workerUrl;
   el.appTokenInput.value = state.appToken;
+  el.debugModeCheckbox.checked = state.debugMode;
   el.testConnectionStatus.classList.add("hidden");
   el.settingsModal.classList.remove("hidden");
   el.workerUrlInput.focus();
@@ -1583,8 +1653,10 @@ function wireEventListeners() {
     e.preventDefault();
     state.workerUrl = normalizeUrl(el.workerUrlInput.value);
     state.appToken = el.appTokenInput.value.trim();
+    state.debugMode = el.debugModeCheckbox.checked;
     saveSettings();
     updateConfigurationUI();
+    updateDebugUI();
     closeSettingsModal();
     showToast("Einstellungen gespeichert.", "ok");
     if (isConfigured()) {
@@ -1593,6 +1665,21 @@ function wireEventListeners() {
         loadEwChartData(true);
       }
     }
+  });
+
+  // Debug Log Panel Actions
+  el.copyDebugLogBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(el.debugLogOutput.textContent || "");
+      showToast("Debug-Log in Zwischenablage kopiert.", "ok");
+    } catch {
+      showToast("Kopieren fehlgeschlagen.", "err");
+    }
+  });
+
+  el.clearDebugLogBtn.addEventListener("click", () => {
+    state.debugLogs = [];
+    updateDebugUI();
   });
 
   // PWA Install Prompt
@@ -2404,6 +2491,7 @@ async function init() {
   el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();
   updateConfigurationUI();
+  updateDebugUI();
   renderQueue();
   renderTradingViewWidget();
   renderChatMessages();
