@@ -1,0 +1,1225 @@
+/**
+ * Silber EW & Fibo Pilot – PWA Frontend
+ * Fokus: XAGUSD Elliott-Wellen Top-3 & deterministische Fibonacci-Level
+ */
+
+const STORAGE_KEY = "silber_ew_settings_v1";
+const SHARE_DB_NAME = "silber-ew-share-db";
+const SHARE_STORE_NAME = "shared-payload";
+const MAX_QUEUE_IMAGES = 6;
+const MAX_IMAGE_DIM = 1600;
+const JPEG_QUALITY = 0.86;
+const LABEL_OPTIONS = ["Chart", "Weekly", "Daily", "4H", "1H", "15m", "5m"];
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const state = {
+  workerUrl: "",
+  appToken: "",
+  useContext: true,
+  queue: [], // { id, dataUrl, base64, mimeType, label, source }
+  history: [],
+  activeEntryId: null,
+  isAnalyzing: false,
+  isSyncing: false,
+  deferredInstallPrompt: null,
+};
+
+// ---------------------------------------------------------------------------
+// DOM References
+// ---------------------------------------------------------------------------
+
+const el = {
+  syncStatusPill: document.getElementById("syncStatusPill"),
+  installPwaBtn: document.getElementById("installPwaBtn"),
+  syncBtn: document.getElementById("syncBtn"),
+  syncIcon: document.getElementById("syncIcon"),
+  openSettingsBtn: document.getElementById("openSettingsBtn"),
+  setupBanner: document.getElementById("setupBanner"),
+  bannerSetupBtn: document.getElementById("bannerSetupBtn"),
+
+  fileInput: document.getElementById("fileInput"),
+  cameraInput: document.getElementById("cameraInput"),
+  dropzone: document.getElementById("dropzone"),
+  pickFilesBtn: document.getElementById("pickFilesBtn"),
+  cameraBtn: document.getElementById("cameraBtn"),
+  pasteBtn: document.getElementById("pasteBtn"),
+  clearQueueBtn: document.getElementById("clearQueueBtn"),
+  queueCountBadge: document.getElementById("queueCountBadge"),
+  imageQueue: document.getElementById("imageQueue"),
+  noteInput: document.getElementById("noteInput"),
+  useContextCheckbox: document.getElementById("useContextCheckbox"),
+  contextPreviewText: document.getElementById("contextPreviewText"),
+  analyzeBtn: document.getElementById("analyzeBtn"),
+  analyzeBtnSpinner: document.getElementById("analyzeBtnSpinner"),
+  analyzeBtnLabel: document.getElementById("analyzeBtnLabel"),
+
+  resultSection: document.getElementById("resultSection"),
+  emptyResultState: document.getElementById("emptyResultState"),
+  resultBadges: document.getElementById("resultBadges"),
+  resultTitle: document.getElementById("resultTitle"),
+  resultMeta: document.getElementById("resultMeta"),
+  resultPrice: document.getElementById("resultPrice"),
+  resultSummary: document.getElementById("resultSummary"),
+  resultSnapshots: document.getElementById("resultSnapshots"),
+  resultIndicators: document.getElementById("resultIndicators"),
+  countsContainer: document.getElementById("countsContainer"),
+  resultContextUpdate: document.getElementById("resultContextUpdate"),
+
+  historyCountBadge: document.getElementById("historyCountBadge"),
+  historyList: document.getElementById("historyList"),
+
+  settingsModal: document.getElementById("settingsModal"),
+  closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+  settingsForm: document.getElementById("settingsForm"),
+  workerUrlInput: document.getElementById("workerUrlInput"),
+  appTokenInput: document.getElementById("appTokenInput"),
+  toggleTokenBtn: document.getElementById("toggleTokenBtn"),
+  testConnectionBtn: document.getElementById("testConnectionBtn"),
+  testConnectionStatus: document.getElementById("testConnectionStatus"),
+
+  lightboxModal: document.getElementById("lightboxModal"),
+  lightboxTitle: document.getElementById("lightboxTitle"),
+  lightboxImg: document.getElementById("lightboxImg"),
+  closeLightboxBtn: document.getElementById("closeLightboxBtn"),
+
+  toastContainer: document.getElementById("toastContainer"),
+};
+
+// ---------------------------------------------------------------------------
+// Utilities
+// ---------------------------------------------------------------------------
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function normalizeUrl(url) {
+  return String(url || "").trim().replace(/\/+$/, "");
+}
+
+function formatPrice(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "—";
+  return num.toFixed(3);
+}
+
+function formatDateTime(isoString) {
+  if (!isoString) return "";
+  try {
+    const d = new Date(isoString);
+    return new Intl.DateTimeFormat("de-DE", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(d);
+  } catch {
+    return isoString;
+  }
+}
+
+function biasLabel(bias) {
+  if (bias === "bullish") return "Bullish";
+  if (bias === "bearish") return "Bearish";
+  return "Neutral";
+}
+
+function biasPillClass(bias) {
+  if (bias === "bullish") return "pill-bull";
+  if (bias === "bearish") return "pill-bear";
+  return "pill-neutral";
+}
+
+function sourceLabel(source) {
+  if (source === "macos-shortcut") return "macOS Kurzbefehl";
+  if (source === "tradingview") return "TradingView";
+  if (source === "share-target") return "Share-Target";
+  return "PWA";
+}
+
+function showToast(message, type = "info") {
+  const toast = document.createElement("div");
+  toast.className = `toast ${type}`;
+  toast.textContent = message;
+  el.toastContainer.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transition = "opacity 0.25s ease";
+    setTimeout(() => toast.remove(), 260);
+  }, 3600);
+}
+
+function setSyncPill(text, variant = "pill-muted") {
+  el.syncStatusPill.textContent = text;
+  el.syncStatusPill.className = `pill ${variant}`;
+}
+
+// ---------------------------------------------------------------------------
+// Settings Persistence
+// ---------------------------------------------------------------------------
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    state.workerUrl = normalizeUrl(parsed.workerUrl || "");
+    state.appToken = String(parsed.appToken || "").trim();
+    state.useContext = parsed.useContext !== false;
+  } catch {
+    // ignore corrupt storage
+  }
+}
+
+function saveSettings() {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      workerUrl: state.workerUrl,
+      appToken: state.appToken,
+      useContext: state.useContext,
+    })
+  );
+}
+
+function isConfigured() {
+  return Boolean(state.workerUrl && state.appToken);
+}
+
+function updateConfigurationUI() {
+  const configured = isConfigured();
+  el.setupBanner.classList.toggle("hidden", configured);
+  if (!configured) {
+    setSyncPill("Setup fehlt", "pill-gold");
+  }
+  updateAnalyzeButtonState();
+}
+
+// ---------------------------------------------------------------------------
+// Image Processing (Client-Side Resize & Compression)
+// ---------------------------------------------------------------------------
+
+function readBlobAsImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Bild konnte nicht dekodiert werden."));
+    };
+    img.src = url;
+  });
+}
+
+async function compressImageBlob(blob) {
+  const img = await readBlobAsImage(blob);
+  let { width, height } = img;
+
+  if (width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+    const scale = MAX_IMAGE_DIM / Math.max(width, height);
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  // Dunkler Hintergrund für transparente PNG-Charts
+  ctx.fillStyle = "#0b1220";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const mimeType = "image/jpeg";
+  const dataUrl = canvas.toDataURL(mimeType, JPEG_QUALITY);
+  const base64 = dataUrl.split(",")[1];
+
+  // Kompakte Vorschau (max. 280px Breite) für KV-Sync
+  const thumbScale = width > 280 ? 280 / width : 1;
+  const thumbCanvas = document.createElement("canvas");
+  thumbCanvas.width = Math.max(1, Math.round(width * thumbScale));
+  thumbCanvas.height = Math.max(1, Math.round(height * thumbScale));
+  const tctx = thumbCanvas.getContext("2d");
+  tctx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+  const thumbnail = thumbCanvas.toDataURL("image/jpeg", 0.58);
+
+  return { dataUrl, base64, mimeType, thumbnail };
+}
+
+function guessLabelFromFilename(filename) {
+  const name = String(filename || "").toLowerCase();
+  if (/\b(1w|weekly|woche)\b/.test(name)) return "Weekly";
+  if (/\b(1d|daily|tag)\b/.test(name)) return "Daily";
+  if (/\b(4h|240)\b/.test(name)) return "4H";
+  if (/\b(1h|60)\b/.test(name)) return "1H";
+  if (/\b(15m|m15)\b/.test(name)) return "15m";
+  if (/\b(5m|m5)\b/.test(name)) return "5m";
+  return "Chart";
+}
+
+async function addFilesToQueue(fileList, source = "pwa") {
+  const files = Array.from(fileList || []).filter((f) => f && (!f.type || f.type.startsWith("image/")));
+  if (files.length === 0) {
+    showToast("Keine gültigen Bilddateien erkannt.", "err");
+    return;
+  }
+
+  const remainingSlots = MAX_QUEUE_IMAGES - state.queue.length;
+  if (remainingSlots <= 0) {
+    showToast(`Maximal ${MAX_QUEUE_IMAGES} Chart-Bilder pro Analyse.`, "err");
+    return;
+  }
+
+  const toProcess = files.slice(0, remainingSlots);
+  let added = 0;
+
+  for (const file of toProcess) {
+    try {
+      const { dataUrl, base64, mimeType, thumbnail } = await compressImageBlob(file);
+      const guessed = guessLabelFromFilename(file.name);
+      state.queue.push({
+        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        dataUrl,
+        base64,
+        mimeType,
+        thumbnail,
+        label: guessed,
+        title: file.name ? `XAGUSD ${guessed} · ${file.name}` : `XAGUSD ${guessed}`,
+        source,
+      });
+      added++;
+    } catch (err) {
+      console.error("Image processing failed:", err);
+      showToast(`Bild übersprungen: ${err.message}`, "err");
+    }
+  }
+
+  if (added > 0) {
+    renderQueue();
+    showToast(
+      added === 1 ? "1 Chart-Bild hinzugefügt." : `${added} Chart-Bilder hinzugefügt.`,
+      "ok"
+    );
+  }
+}
+
+function renderQueue() {
+  const count = state.queue.length;
+  el.queueCountBadge.textContent = count === 1 ? "1 Bild" : `${count} Bilder`;
+  el.queueCountBadge.className = count > 0 ? "pill pill-accent" : "pill pill-muted";
+  el.clearQueueBtn.classList.toggle("hidden", count === 0);
+  el.imageQueue.classList.toggle("hidden", count === 0);
+
+  el.imageQueue.innerHTML = state.queue
+    .map((item) => {
+      const optionsHtml = LABEL_OPTIONS.map(
+        (opt) => `<option value="${opt}" ${opt === item.label ? "selected" : ""}>${opt}</option>`
+      ).join("");
+      return `
+        <div class="queue-item" data-id="${escapeHtml(item.id)}">
+          <img class="queue-thumb" src="${item.dataUrl}" alt="${escapeHtml(item.label)}" />
+          <button type="button" class="queue-remove" data-remove-id="${escapeHtml(item.id)}" aria-label="Bild entfernen">✕</button>
+          <div class="queue-footer">
+            <select class="queue-label-select" data-label-id="${escapeHtml(item.id)}" aria-label="Zeitebene">
+              ${optionsHtml}
+            </select>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  updateAnalyzeButtonState();
+}
+
+function updateAnalyzeButtonState() {
+  const canRun = isConfigured() && state.queue.length > 0 && !state.isAnalyzing;
+  el.analyzeBtn.disabled = !canRun;
+  el.analyzeBtnSpinner.classList.toggle("hidden", !state.isAnalyzing);
+  el.analyzeBtnLabel.textContent = state.isAnalyzing
+    ? "Analysiere XAGUSD mit Gemini Vision…"
+    : "XAGUSD analysieren (Top-3 EW + Fibos)";
+}
+
+// ---------------------------------------------------------------------------
+// Share-Target IndexedDB Handoff
+// ---------------------------------------------------------------------------
+
+function openShareDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SHARE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SHARE_STORE_NAME)) {
+        db.createObjectStore(SHARE_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function consumeSharedPayload() {
+  try {
+    const db = await openShareDb();
+    const payload = await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHARE_STORE_NAME, "readwrite");
+      const store = tx.objectStore(SHARE_STORE_NAME);
+      const getReq = store.get("latest");
+      getReq.onsuccess = () => {
+        store.delete("latest");
+        resolve(getReq.result || null);
+      };
+      getReq.onerror = () => reject(getReq.error);
+      tx.oncomplete = () => db.close();
+    });
+
+    if (!payload) return;
+
+    const noteParts = [payload.title, payload.text].filter(Boolean);
+    if (noteParts.length > 0 && !el.noteInput.value.trim()) {
+      el.noteInput.value = noteParts.join(" – ").slice(0, 400);
+    }
+
+    if (Array.isArray(payload.files) && payload.files.length > 0) {
+      const blobs = payload.files.map(
+        (f) => new File([f.buffer], f.name || "shared-chart.jpg", { type: f.type || "image/jpeg" })
+      );
+      await addFilesToQueue(blobs, "share-target");
+    }
+  } catch (err) {
+    console.error("Share-Target handoff failed:", err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Worker API Client
+// ---------------------------------------------------------------------------
+
+async function apiFetch(path, options = {}) {
+  if (!isConfigured()) {
+    throw new Error("Bitte zuerst Worker-URL und App-Token im Setup hinterlegen.");
+  }
+
+  const url = `${state.workerUrl}${path}`;
+  const headers = {
+    "X-App-Token": state.appToken,
+    ...(options.headers || {}),
+  };
+
+  const res = await fetch(url, { ...options, headers });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok || (data && data.ok === false)) {
+    const msg = data?.error || `HTTP ${res.status} (${res.statusText})`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function syncHistory(selectEntryId = null) {
+  if (!isConfigured() || state.isSyncing) return;
+
+  state.isSyncing = true;
+  el.syncIcon.classList.add("spinning");
+  setSyncPill("Sync…", "pill-accent");
+
+  try {
+    const data = await apiFetch("/history", { method: "GET" });
+    state.history = Array.isArray(data.items) ? data.items : [];
+    setSyncPill("Verbunden", "pill-bull");
+
+    renderHistory();
+
+    if (selectEntryId) {
+      const found = state.history.find((i) => i.id === selectEntryId);
+      if (found) {
+        selectEntry(found.id);
+      }
+    } else if (!state.activeEntryId && state.history.length > 0) {
+      selectEntry(state.history[0].id);
+    } else if (state.activeEntryId) {
+      const stillExists = state.history.some((i) => i.id === state.activeEntryId);
+      if (!stillExists) {
+        state.activeEntryId = state.history[0]?.id || null;
+        renderActiveEntry();
+      }
+    }
+
+    updateContextPreview();
+  } catch (err) {
+    console.error("Sync failed:", err);
+    setSyncPill("Sync-Fehler", "pill-bear");
+    showToast(`Sync fehlgeschlagen: ${err.message}`, "err");
+  } finally {
+    state.isSyncing = false;
+    el.syncIcon.classList.remove("spinning");
+  }
+}
+
+function getActiveContextSourceEntry() {
+  if (state.history.length === 0) return null;
+  // Standardmäßig den aktuell ausgewählten Eintrag oder den neuesten Eintrag nutzen
+  const active = state.history.find((i) => i.id === state.activeEntryId);
+  return active || state.history[0];
+}
+
+function buildPreviousContextPayload() {
+  if (!state.useContext) return null;
+  const entry = getActiveContextSourceEntry();
+  if (!entry || !entry.analysis) return null;
+
+  const primary = entry.analysis.counts?.[0];
+  return {
+    previousTimestamp: entry.createdAt,
+    detectedPrice: entry.analysis.detectedPrice,
+    marketBias: entry.analysis.marketBias,
+    primaryWavePhase: primary?.wavePhase || "",
+    primaryProbability: primary?.probability || null,
+    primaryInvalidation: primary?.invalidation || null,
+    contextUpdate: entry.analysis.contextUpdate || entry.analysis.summary || "",
+  };
+}
+
+function updateContextPreview() {
+  const entry = getActiveContextSourceEntry();
+  if (!entry) {
+    el.contextPreviewText.textContent =
+      "Kein vorheriger Verlauf vorhanden – es wird eine frische Erstzählung erstellt.";
+    return;
+  }
+
+  if (!state.useContext) {
+    el.contextPreviewText.textContent =
+      "Deaktiviert – die nächste Analyse startet komplett neutral ohne Alt-Kontext.";
+    return;
+  }
+
+  const primary = entry.analysis?.counts?.[0];
+  const dt = formatDateTime(entry.createdAt);
+  const phase = primary?.wavePhase || entry.analysis?.summary || "Vorherige Analyse";
+  const inv = primary?.invalidation ? ` · Inv: ${formatPrice(primary.invalidation)}` : "";
+  el.contextPreviewText.textContent = `Basis (${dt}): ${phase}${inv}`;
+}
+
+async function runAnalysis() {
+  if (state.isAnalyzing || state.queue.length === 0) return;
+
+  state.isAnalyzing = true;
+  updateAnalyzeButtonState();
+
+  try {
+    const hasShareTargetImage = state.queue.some((i) => i.source === "share-target");
+    const payload = {
+      images: state.queue.map((item) => ({
+        mimeType: item.mimeType,
+        data: item.base64,
+        thumbnail: item.thumbnail || null,
+        timeframe: item.label,
+        title: item.title || `XAGUSD ${item.label}`,
+        label: item.label,
+      })),
+      previousContext: buildPreviousContextPayload(),
+      note: el.noteInput.value.trim(),
+      source: hasShareTargetImage ? "share-target" : "pwa",
+    };
+
+    const data = await apiFetch("/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (data?.entry) {
+      state.history = [data.entry, ...state.history.filter((i) => i.id !== data.entry.id)];
+      state.activeEntryId = data.entry.id;
+      state.queue = [];
+      el.noteInput.value = "";
+      renderQueue();
+      renderHistory();
+      renderActiveEntry();
+      updateContextPreview();
+      setSyncPill("Verbunden", "pill-bull");
+      showToast("XAGUSD-Analyse abgeschlossen & in KV gespeichert.", "ok");
+      el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  } catch (err) {
+    console.error("Analysis error:", err);
+    showToast(`Analyse fehlgeschlagen: ${err.message}`, "err");
+  } finally {
+    state.isAnalyzing = false;
+    updateAnalyzeButtonState();
+  }
+}
+
+async function deleteHistoryEntry(id) {
+  const confirmed = window.confirm("Diesen Analyse-Eintrag wirklich aus dem Cloud-Verlauf löschen?");
+  if (!confirmed) return;
+
+  try {
+    await apiFetch(`/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+    state.history = state.history.filter((i) => i.id !== id);
+    if (state.activeEntryId === id) {
+      state.activeEntryId = state.history[0]?.id || null;
+    }
+    renderHistory();
+    renderActiveEntry();
+    updateContextPreview();
+    showToast("Eintrag gelöscht.", "ok");
+  } catch (err) {
+    showToast(`Löschen fehlgeschlagen: ${err.message}`, "err");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering: Top-3 Elliott Wave Counts & Deterministic Fibos
+// ---------------------------------------------------------------------------
+
+function selectEntry(id) {
+  state.activeEntryId = id;
+  renderHistory();
+  renderActiveEntry();
+  updateContextPreview();
+}
+
+function renderFibonacciBlock(fibo) {
+  if (!fibo) {
+    return `<div class="fibo-block"><p class="muted-sm">Keine ausreichenden Preis-Pivots für deterministische Fibonacci-Level erkannt.</p></div>`;
+  }
+
+  const dirText = fibo.direction === "up" ? "Aufwärts-Swing (A→B)" : "Abwärts-Swing (A→B)";
+  const pivotStr = `A: ${formatPrice(fibo.swingA)} · B: ${formatPrice(fibo.swingB)}${
+    fibo.swingC !== null ? ` · C: ${formatPrice(fibo.swingC)}` : ""
+  }`;
+
+  const retrRows = (fibo.retracements || [])
+    .map(
+      (r) => `
+      <tr class="${r.highlight ? "fibo-highlight" : ""}">
+        <td>${escapeHtml(r.label)}</td>
+        <td>${formatPrice(r.price)}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const extRows = (fibo.extensions || [])
+    .map(
+      (e) => `
+      <tr class="${e.highlight ? "fibo-highlight" : ""}">
+        <td>${escapeHtml(e.label)}</td>
+        <td>${formatPrice(e.price)}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  return `
+    <div class="fibo-block">
+      <div class="fibo-header">
+        <strong>Deterministische Fibonacci-Level · ${escapeHtml(dirText)}</strong>
+        <span class="fibo-pivots">${escapeHtml(pivotStr)}</span>
+      </div>
+      ${
+        fibo.pivotDescription
+          ? `<p class="muted-sm" style="margin-bottom:8px;">${escapeHtml(fibo.pivotDescription)}</p>`
+          : ""
+      }
+      <div class="fibo-tables-grid">
+        <div class="fibo-table-wrap">
+          <div class="fibo-table-title">Retracements (ab B)</div>
+          <table class="fibo-table">
+            <tbody>${retrRows}</tbody>
+          </table>
+        </div>
+        <div class="fibo-table-wrap">
+          <div class="fibo-table-title">Extensions (ab ${fibo.swingC !== null ? "C" : "A"})</div>
+          <table class="fibo-table">
+            <tbody>${extRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderActiveEntry() {
+  const entry = state.history.find((i) => i.id === state.activeEntryId);
+  if (!entry || !entry.analysis) {
+    el.resultSection.classList.add("hidden");
+    el.emptyResultState.classList.remove("hidden");
+    return;
+  }
+
+  const a = entry.analysis;
+  el.emptyResultState.classList.add("hidden");
+  el.resultSection.classList.remove("hidden");
+
+  const tfBadges = (a.detectedTimeframes || [])
+    .map((tf) => `<span class="pill pill-muted">${escapeHtml(tf)}</span>`)
+    .join("");
+
+  el.resultBadges.innerHTML = `
+    <span class="pill pill-silver">XAGUSD</span>
+    <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
+    <span class="pill pill-accent">${escapeHtml(sourceLabel(entry.source))}</span>
+    ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
+    ${tfBadges}
+  `;
+
+  el.resultTitle.textContent = a.counts?.[0]?.wavePhase || "XAGUSD Elliott-Wellen-Analyse";
+  el.resultMeta.textContent = `${formatDateTime(entry.createdAt)} · ${entry.imageCount || 1} Chart(s) · Modell: ${
+    entry.modelUsed || "Gemini"
+  }${entry.note ? ` · Notiz: „${entry.note}“` : ""}`;
+  el.resultPrice.textContent = formatPrice(a.detectedPrice);
+  el.resultSummary.textContent = a.summary || "Keine Zusammenfassung vorhanden.";
+  el.resultContextUpdate.textContent = a.contextUpdate || a.summary || "—";
+
+  renderSnapshots(entry);
+  renderIndicatorSignals(a.indicatorSignals);
+
+  el.countsContainer.innerHTML = (a.counts || [])
+    .map((count) => {
+      const rankLabel =
+        count.rank === 1 ? "Primär (#1)" : count.rank === 2 ? "Alternative #2" : "Alternative #3";
+      const barClass =
+        count.bias === "bullish" ? "bull" : count.bias === "bearish" ? "bear" : "";
+
+      const targetsHtml =
+        Array.isArray(count.targets) && count.targets.length > 0
+          ? count.targets
+              .map(
+                (t) =>
+                  `<span class="target-chip">${escapeHtml(t.label)}<strong>${formatPrice(
+                    t.price
+                  )}</strong></span>`
+              )
+              .join("")
+          : `<span class="muted-sm">Keine konkreten Ziele angegeben</span>`;
+
+      return `
+        <article class="count-card rank-${count.rank}">
+          <div class="count-top">
+            <div>
+              <div class="count-title-row">
+                <span class="rank-badge">${rankLabel}</span>
+                <span class="pill ${biasPillClass(count.bias)}">${biasLabel(count.bias)}</span>
+                <span class="pill pill-muted">${escapeHtml(count.degree || "Grad n/a")}</span>
+              </div>
+              <h3 class="count-phase">${escapeHtml(count.wavePhase)}</h3>
+            </div>
+            <div class="count-prob">${count.probability}%</div>
+          </div>
+
+          <div class="prob-bar-track" aria-hidden="true">
+            <div class="prob-bar-fill ${barClass}" style="width: ${Math.min(
+              100,
+              Math.max(4, count.probability)
+            )}%"></div>
+          </div>
+
+          <p class="count-reasoning">${escapeHtml(count.reasoning)}</p>
+
+          <div class="key-levels-grid">
+            <div class="level-box invalidation">
+              <div class="level-box-title">Invalidierung</div>
+              <div class="invalidation-price">${formatPrice(count.invalidation)}</div>
+              ${
+                count.invalidationReason
+                  ? `<div class="invalidation-reason">${escapeHtml(count.invalidationReason)}</div>`
+                  : ""
+              }
+            </div>
+            <div class="level-box targets">
+              <div class="level-box-title">Kursziele</div>
+              <div class="targets-list">${targetsHtml}</div>
+            </div>
+          </div>
+
+          ${renderFibonacciBlock(count.fibonacci)}
+        </article>
+      `;
+    })
+    .join("");
+}
+
+function renderSnapshots(entry) {
+  const images =
+    Array.isArray(entry.images) && entry.images.length > 0
+      ? entry.images
+      : (entry.imageLabels || []).map((lbl) => ({
+          timeframe: lbl,
+          title: `XAGUSD ${lbl}`,
+          label: lbl,
+          thumbnail: null,
+        }));
+
+  if (images.length === 0) {
+    el.resultSnapshots.classList.add("hidden");
+    el.resultSnapshots.innerHTML = "";
+    return;
+  }
+
+  const cardsHtml = images
+    .map((img, idx) => {
+      const tf = img.timeframe || img.label || `Chart ${idx + 1}`;
+      const title = img.title || img.label || tf;
+      const hasThumb = typeof img.thumbnail === "string" && img.thumbnail.startsWith("data:image/");
+      return `
+        <div class="snapshot-card ${hasThumb ? "clickable" : ""}" ${
+          hasThumb ? `data-snapshot-idx="${idx}" role="button" tabindex="0"` : ""
+        }>
+          ${
+            hasThumb
+              ? `<img class="snapshot-thumb" src="${img.thumbnail}" alt="${escapeHtml(title)}" loading="lazy" />`
+              : `<div class="snapshot-placeholder">${escapeHtml(tf)}</div>`
+          }
+          <div class="snapshot-meta">
+            <span class="pill pill-accent">${escapeHtml(tf)}</span>
+            <span class="snapshot-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  el.resultSnapshots.innerHTML = `
+    <div class="snapshots-heading">Übergebene Chart-Vorschauen (${images.length})</div>
+    <div class="snapshots-grid">${cardsHtml}</div>
+  `;
+  el.resultSnapshots.classList.remove("hidden");
+}
+
+function renderIndicatorSignals(signals) {
+  if (!signals || typeof signals !== "object") {
+    el.resultIndicators.classList.add("hidden");
+    el.resultIndicators.innerHTML = "";
+    return;
+  }
+
+  const { crocSummary, timeframeAlignment, fiboConfluence } = signals;
+  if (!crocSummary && !timeframeAlignment && !fiboConfluence) {
+    el.resultIndicators.classList.add("hidden");
+    el.resultIndicators.innerHTML = "";
+    return;
+  }
+
+  el.resultIndicators.innerHTML = `
+    <div class="indicator-signals-header">
+      <span class="indicator-signals-title">Croc 3.0 Lochstreifen &amp; Indikator-Konfluenz</span>
+      ${
+        timeframeAlignment
+          ? `<span class="pill pill-gold">${escapeHtml(timeframeAlignment)}</span>`
+          : ""
+      }
+    </div>
+    <div class="indicator-signals-grid">
+      ${
+        crocSummary
+          ? `<div class="indicator-signals-item"><strong>Croc 3.0 / Lochstreifen-Signal</strong>${escapeHtml(
+              crocSummary
+            )}</div>`
+          : ""
+      }
+      ${
+        fiboConfluence
+          ? `<div class="indicator-signals-item"><strong>Fibonacci-Konfluenz</strong>${escapeHtml(
+              fiboConfluence
+            )}</div>`
+          : ""
+      }
+    </div>
+  `;
+  el.resultIndicators.classList.remove("hidden");
+}
+
+function openLightbox(src, title) {
+  el.lightboxImg.src = src;
+  el.lightboxTitle.textContent = title || "Chart-Vorschau";
+  el.lightboxModal.classList.remove("hidden");
+}
+
+function closeLightbox() {
+  el.lightboxModal.classList.add("hidden");
+  el.lightboxImg.src = "";
+}
+
+function renderHistory() {
+  el.historyCountBadge.textContent = String(state.history.length);
+
+  if (state.history.length === 0) {
+    el.historyList.innerHTML = `<div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>`;
+    return;
+  }
+
+  el.historyList.innerHTML = state.history
+    .map((entry) => {
+      const a = entry.analysis || {};
+      const primary = a.counts?.[0];
+      const isActive = entry.id === state.activeEntryId;
+      const tfs =
+        Array.isArray(entry.images) && entry.images.length > 0
+          ? entry.images.map((i) => i.timeframe || i.label).filter(Boolean)
+          : a.detectedTimeframes || [];
+      const tfChip =
+        tfs.length > 0 ? `<span class="pill pill-muted">${escapeHtml(tfs.join(" · "))}</span>` : "";
+
+      return `
+        <div class="history-item ${isActive ? "active" : ""}" data-entry-id="${escapeHtml(entry.id)}" role="button" tabindex="0">
+          <div class="history-item-top">
+            <span class="history-time">${escapeHtml(formatDateTime(entry.createdAt))} · ${escapeHtml(
+        sourceLabel(entry.source)
+      )}</span>
+            <button type="button" class="btn-icon" data-delete-id="${escapeHtml(
+              entry.id
+            )}" title="Eintrag löschen" aria-label="Eintrag löschen">✕</button>
+          </div>
+          <div class="history-phase">${escapeHtml(primary?.wavePhase || "XAGUSD-Analyse")}</div>
+          <div class="history-meta-row">
+            <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}${
+        primary?.probability ? ` · ${primary.probability}%` : ""
+      }</span>
+            ${tfChip}
+            <span class="history-price">${formatPrice(a.detectedPrice)}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+// ---------------------------------------------------------------------------
+// Settings Modal
+// ---------------------------------------------------------------------------
+
+function openSettingsModal() {
+  el.workerUrlInput.value = state.workerUrl;
+  el.appTokenInput.value = state.appToken;
+  el.testConnectionStatus.classList.add("hidden");
+  el.settingsModal.classList.remove("hidden");
+  el.workerUrlInput.focus();
+}
+
+function closeSettingsModal() {
+  el.settingsModal.classList.add("hidden");
+}
+
+async function testConnection() {
+  const url = normalizeUrl(el.workerUrlInput.value);
+  const token = el.appTokenInput.value.trim();
+
+  if (!url || !token) {
+    el.testConnectionStatus.textContent = "Bitte Worker-URL und App-Token eingeben.";
+    el.testConnectionStatus.className = "status-box err";
+    return;
+  }
+
+  el.testConnectionStatus.textContent = "Teste Verbindung & Token…";
+  el.testConnectionStatus.className = "status-box";
+
+  try {
+    const healthRes = await fetch(`${url}/health`);
+    if (!healthRes.ok) {
+      throw new Error(`Health-Check fehlgeschlagen (HTTP ${healthRes.status})`);
+    }
+    const histRes = await fetch(`${url}/history`, {
+      headers: { "X-App-Token": token },
+    });
+    const histData = await histRes.json().catch(() => ({}));
+    if (!histRes.ok || histData.ok === false) {
+      throw new Error(histData.error || `Auth fehlgeschlagen (HTTP ${histRes.status})`);
+    }
+    el.testConnectionStatus.textContent = `Verbindung erfolgreich! (${histData.count ?? 0} Einträge im KV-Verlauf)`;
+    el.testConnectionStatus.className = "status-box ok";
+  } catch (err) {
+    el.testConnectionStatus.textContent = `Fehler: ${err.message}`;
+    el.testConnectionStatus.className = "status-box err";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Event Listeners
+// ---------------------------------------------------------------------------
+
+function wireEventListeners() {
+  // File & Camera inputs
+  el.pickFilesBtn.addEventListener("click", () => el.fileInput.click());
+  el.cameraBtn.addEventListener("click", () => el.cameraInput.click());
+
+  el.fileInput.addEventListener("change", async (e) => {
+    if (e.target.files?.length) {
+      await addFilesToQueue(e.target.files, "pwa");
+      e.target.value = "";
+    }
+  });
+
+  el.cameraInput.addEventListener("change", async (e) => {
+    if (e.target.files?.length) {
+      await addFilesToQueue(e.target.files, "pwa");
+      e.target.value = "";
+    }
+  });
+
+  // Dropzone
+  el.dropzone.addEventListener("click", () => el.fileInput.click());
+  el.dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      el.fileInput.click();
+    }
+  });
+
+  ["dragenter", "dragover"].forEach((evt) => {
+    el.dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      el.dropzone.classList.add("drag-over");
+    });
+  });
+
+  ["dragleave", "drop"].forEach((evt) => {
+    el.dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      el.dropzone.classList.remove("drag-over");
+    });
+  });
+
+  el.dropzone.addEventListener("drop", async (e) => {
+    const files = e.dataTransfer?.files;
+    if (files?.length) {
+      await addFilesToQueue(files, "pwa");
+    }
+  });
+
+  // Global Clipboard Paste (Strg/Cmd+V)
+  window.addEventListener("paste", async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      await addFilesToQueue(imageFiles, "pwa");
+    }
+  });
+
+  // Clipboard Button (für Mobile / Safari / Chrome)
+  el.pasteBtn.addEventListener("click", async () => {
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+      showToast("Nutze Strg+V / Cmd+V zum Einfügen aus der Zwischenablage.", "info");
+      return;
+    }
+    try {
+      const clipItems = await navigator.clipboard.read();
+      const files = [];
+      for (const item of clipItems) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          files.push(new File([blob], `clipboard-${files.length + 1}.png`, { type: imgType }));
+        }
+      }
+      if (files.length === 0) {
+        showToast("Kein Bild in der Zwischenablage gefunden.", "err");
+        return;
+      }
+      await addFilesToQueue(files, "pwa");
+    } catch {
+      showToast("Zwischenablage-Zugriff blockiert – nutze Strg+V / Cmd+V.", "info");
+    }
+  });
+
+  // Queue Actions (delegated)
+  el.clearQueueBtn.addEventListener("click", () => {
+    state.queue = [];
+    renderQueue();
+  });
+
+  el.imageQueue.addEventListener("click", (e) => {
+    const removeBtn = e.target.closest("[data-remove-id]");
+    if (!removeBtn) return;
+    const id = removeBtn.getAttribute("data-remove-id");
+    state.queue = state.queue.filter((i) => i.id !== id);
+    renderQueue();
+  });
+
+  el.imageQueue.addEventListener("change", (e) => {
+    const select = e.target.closest("[data-label-id]");
+    if (!select) return;
+    const id = select.getAttribute("data-label-id");
+    const target = state.queue.find((i) => i.id === id);
+    if (target) target.label = select.value;
+  });
+
+  // Context Checkbox
+  el.useContextCheckbox.addEventListener("change", () => {
+    state.useContext = el.useContextCheckbox.checked;
+    saveSettings();
+    updateContextPreview();
+  });
+
+  // Analyze & Sync
+  el.analyzeBtn.addEventListener("click", runAnalysis);
+  el.syncBtn.addEventListener("click", () => syncHistory());
+
+  // History List (delegated)
+  el.historyList.addEventListener("click", (e) => {
+    const delBtn = e.target.closest("[data-delete-id]");
+    if (delBtn) {
+      e.stopPropagation();
+      deleteHistoryEntry(delBtn.getAttribute("data-delete-id"));
+      return;
+    }
+    const row = e.target.closest("[data-entry-id]");
+    if (row) {
+      selectEntry(row.getAttribute("data-entry-id"));
+    }
+  });
+
+  el.historyList.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      const row = e.target.closest("[data-entry-id]");
+      if (row) {
+        e.preventDefault();
+        selectEntry(row.getAttribute("data-entry-id"));
+      }
+    }
+  });
+
+  // Snapshot Lightbox (delegated)
+  el.resultSnapshots.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-snapshot-idx]");
+    if (!card) return;
+    const idx = Number(card.getAttribute("data-snapshot-idx"));
+    const entry = state.history.find((i) => i.id === state.activeEntryId);
+    const img = entry?.images?.[idx];
+    if (img?.thumbnail) {
+      openLightbox(img.thumbnail, img.title || img.timeframe || "Chart-Vorschau");
+    }
+  });
+
+  el.resultSnapshots.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      const card = e.target.closest("[data-snapshot-idx]");
+      if (card) {
+        e.preventDefault();
+        card.click();
+      }
+    }
+  });
+
+  el.closeLightboxBtn.addEventListener("click", closeLightbox);
+  el.lightboxModal.addEventListener("click", (e) => {
+    if (e.target === el.lightboxModal) closeLightbox();
+  });
+
+  // Settings Modal
+  el.openSettingsBtn.addEventListener("click", openSettingsModal);
+  el.bannerSetupBtn.addEventListener("click", openSettingsModal);
+  el.closeSettingsBtn.addEventListener("click", closeSettingsModal);
+  el.settingsModal.addEventListener("click", (e) => {
+    if (e.target === el.settingsModal) closeSettingsModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!el.settingsModal.classList.contains("hidden")) closeSettingsModal();
+      if (!el.lightboxModal.classList.contains("hidden")) closeLightbox();
+    }
+  });
+
+  el.toggleTokenBtn.addEventListener("click", () => {
+    el.appTokenInput.type = el.appTokenInput.type === "password" ? "text" : "password";
+  });
+
+  el.testConnectionBtn.addEventListener("click", testConnection);
+
+  el.settingsForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    state.workerUrl = normalizeUrl(el.workerUrlInput.value);
+    state.appToken = el.appTokenInput.value.trim();
+    saveSettings();
+    updateConfigurationUI();
+    closeSettingsModal();
+    showToast("Einstellungen gespeichert.", "ok");
+    if (isConfigured()) {
+      await syncHistory();
+    }
+  });
+
+  // PWA Install Prompt
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    el.installPwaBtn.classList.remove("hidden");
+  });
+
+  el.installPwaBtn.addEventListener("click", async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    el.installPwaBtn.classList.add("hidden");
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Service Worker & Bootstrap
+// ---------------------------------------------------------------------------
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+  } catch (err) {
+    console.warn("Service Worker Registrierung fehlgeschlagen:", err);
+  }
+}
+
+async function init() {
+  loadSettings();
+  el.useContextCheckbox.checked = state.useContext;
+  wireEventListeners();
+  updateConfigurationUI();
+  renderQueue();
+  await registerServiceWorker();
+
+  const params = new URLSearchParams(window.location.search);
+  const hasShared = params.get("shared") === "1";
+  const targetEntryId = params.get("entry");
+
+  if (hasShared) {
+    await consumeSharedPayload();
+  }
+
+  if (hasShared || targetEntryId) {
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete("shared");
+    cleanUrl.searchParams.delete("entry");
+    window.history.replaceState({}, "", cleanUrl.toString());
+  }
+
+  if (isConfigured()) {
+    await syncHistory(targetEntryId);
+  }
+}
+
+init();

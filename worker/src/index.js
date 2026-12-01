@@ -1,0 +1,880 @@
+/**
+ * Silber EW & Fibo Pilot – Cloudflare Worker
+ *
+ * Endpoints:
+ *   GET    /health       – Öffentlicher Status-Check
+ *   POST   /analyze      – XAGUSD Chart-Analyse (1..N Bilder + optional previousContext) via Gemini Vision + deterministische Fibos + KV-Speicherung
+ *   GET    /history      – Gespeicherte Analysen abrufen (neueste zuerst)
+ *   DELETE /history/:id  – Einzelnen Eintrag aus KV löschen
+ *
+ * Sicherheit:
+ *   Alle geschützten Endpunkte erfordern den Header `X-App-Token` (Secret: APP_TOKEN).
+ *   Gemini API Key wird als Secret `GEMINI_API_KEY` bereitgestellt.
+ */
+
+const HISTORY_KEY = "history:items";
+const MODELS_CACHE_KEY = "meta:gemini_models_v1";
+const LAST_MODEL_KEY = "meta:gemini_last_model_v1";
+
+const MAX_HISTORY_ITEMS = 50;
+const MAX_IMAGES_PER_REQUEST = 6;
+const MAX_BASE64_BYTES_PER_IMAGE = 6 * 1024 * 1024; // ~6 MB pro Bild
+const GEMINI_TIMEOUT_MS = 35_000;
+const MODELS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 Stunden
+
+const RETRACEMENT_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 0.886];
+const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
+
+// In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
+let memoryModelsCache = { fetchedAt: 0, models: [] };
+let memoryLastWorkingModel = null;
+
+// ---------------------------------------------------------------------------
+// CORS & HTTP Helpers
+// ---------------------------------------------------------------------------
+
+function buildCorsHeaders(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowedRaw = (env.ALLOWED_ORIGINS || "*").trim();
+
+  let allowOrigin = "*";
+  if (allowedRaw !== "*") {
+    const allowedList = allowedRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (origin && allowedList.includes(origin)) {
+      allowOrigin = origin;
+    } else if (allowedList.length > 0) {
+      allowOrigin = allowedList[0];
+    }
+  }
+
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-App-Token",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
+
+function jsonResponse(data, status, request, env) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...buildCorsHeaders(request, env),
+    },
+  });
+}
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  if (bufA.length !== bufB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bufA.length; i++) {
+    diff |= bufA[i] ^ bufB[i];
+  }
+  return diff === 0;
+}
+
+function verifyAuth(request, env) {
+  if (!env.APP_TOKEN) {
+    return {
+      ok: false,
+      status: 500,
+      error: "Server-Konfigurationsfehler: Secret APP_TOKEN ist nicht gesetzt.",
+    };
+  }
+  const provided = request.headers.get("X-App-Token") || "";
+  if (!provided || !timingSafeEqual(provided, env.APP_TOKEN)) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Nicht autorisiert: Ungültiger oder fehlender X-App-Token.",
+    };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Deterministische Fibonacci-Berechnung (XAGUSD, 3 Nachkommastellen)
+// ---------------------------------------------------------------------------
+
+function roundSilver(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
+export function calculateFibonacciLevels(pivots) {
+  if (!pivots || typeof pivots !== "object") {
+    return null;
+  }
+
+  const swingA = Number(pivots.swingA);
+  const swingB = Number(pivots.swingB);
+  const hasC =
+    pivots.swingC !== null &&
+    pivots.swingC !== undefined &&
+    pivots.swingC !== "" &&
+    Number.isFinite(Number(pivots.swingC));
+  const swingC = hasC ? Number(pivots.swingC) : null;
+
+  if (!Number.isFinite(swingA) || !Number.isFinite(swingB) || swingA <= 0 || swingB <= 0) {
+    return null;
+  }
+
+  const range = Math.abs(swingB - swingA);
+  if (range < 0.001) {
+    return null;
+  }
+
+  const direction = swingB > swingA ? "up" : "down";
+
+  const retracements = RETRACEMENT_RATIOS.map((ratio) => {
+    const price = direction === "up" ? swingB - range * ratio : swingB + range * ratio;
+    return {
+      ratio,
+      label: `${(ratio * 100).toFixed(1)}%`,
+      price: roundSilver(Math.max(0, price)),
+      highlight: ratio === 0.618 || ratio === 0.786,
+    };
+  });
+
+  // Trend-basierte Extensions ab Swing C (falls vorhanden), sonst ab Swing A
+  const extensionBase = swingC !== null && swingC > 0 ? swingC : swingA;
+  const extensions = EXTENSION_RATIOS.map((ratio) => {
+    const price =
+      direction === "up" ? extensionBase + range * ratio : extensionBase - range * ratio;
+    return {
+      ratio,
+      label: `${(ratio * 100).toFixed(1)}%`,
+      price: roundSilver(Math.max(0, price)),
+      highlight: ratio === 1.0 || ratio === 1.618,
+    };
+  });
+
+  return {
+    direction,
+    swingA: roundSilver(swingA),
+    swingB: roundSilver(swingB),
+    swingC: swingC !== null ? roundSilver(swingC) : null,
+    range: roundSilver(range),
+    extensionBase: roundSilver(extensionBase),
+    pivotDescription:
+      typeof pivots.pivotDescription === "string" ? pivots.pivotDescription.trim() : "",
+    retracements,
+    extensions,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Dynamische Gemini Modell-Erkennung, Sortierung & Multi-Modell-Failover
+// ---------------------------------------------------------------------------
+
+const MODEL_INCLUDE_RE = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)(.*)$/i;
+const MODEL_EXCLUDE_RE = /(omni|live|tts|image|audio|embedding|exp)/i;
+
+export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null) {
+  const candidates = [];
+
+  for (const m of rawModels || []) {
+    if (!m || typeof m.name !== "string") continue;
+    const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+    if (!methods.includes("generateContent")) continue;
+
+    const shortName = m.name.replace(/^models\//, "").trim();
+    if (MODEL_EXCLUDE_RE.test(shortName)) continue;
+
+    const match = shortName.match(MODEL_INCLUDE_RE);
+    if (!match) continue;
+
+    const version = parseFloat(match[1]);
+    const family = match[2].toLowerCase(); // "flash" | "pro"
+    const suffix = (match[3] || "").toLowerCase();
+    const isLite = suffix.includes("lite");
+    const isPreview = suffix.includes("preview");
+
+    candidates.push({
+      name: shortName,
+      version,
+      family,
+      isLite,
+      isPreview,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    // 1. Höhere numerische Version zuerst
+    if (b.version !== a.version) return b.version - a.version;
+    // 2. Stabile Releases vor Preview
+    if (a.isPreview !== b.isPreview) return a.isPreview ? 1 : -1;
+    // 3. Standard-Flash vor Flash-Lite (und Flash vor Pro für schnelle Vision-Antworten)
+    const familyRank = (item) => {
+      if (item.family === "flash" && !item.isLite) return 0;
+      if (item.family === "flash" && item.isLite) return 1;
+      return 2; // pro
+    };
+    const rankDiff = familyRank(a) - familyRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    // 4. Kürzerer kanonischer Name (z. B. gemini-2.5-flash vor datierten Snapshots)
+    return a.name.length - b.name.length;
+  });
+
+  const ordered = candidates.map((c) => c.name);
+
+  if (lastWorkingModel && ordered.includes(lastWorkingModel)) {
+    return [lastWorkingModel, ...ordered.filter((n) => n !== lastWorkingModel)];
+  }
+  return ordered;
+}
+
+function getThinkingConfigForModel(modelName) {
+  const match = modelName.match(/^gemini-(\d+(?:\.\d+)?)-/i);
+  if (!match) return null;
+  const major = parseFloat(match[1]);
+  if (major >= 3) {
+    return { thinkingLevel: "minimal" };
+  }
+  if (major >= 2.5) {
+    return { thinkingBudget: 0 };
+  }
+  return null;
+}
+
+async function discoverGeminiModels(env) {
+  const now = Date.now();
+
+  if (!memoryLastWorkingModel && env.EW_HISTORY) {
+    try {
+      memoryLastWorkingModel = await env.EW_HISTORY.get(LAST_MODEL_KEY);
+    } catch {
+      // ignore cache read error
+    }
+  }
+
+  if (
+    memoryModelsCache.models.length > 0 &&
+    now - memoryModelsCache.fetchedAt < MODELS_CACHE_TTL_MS
+  ) {
+    return prioritizeLastModel(memoryModelsCache.models, memoryLastWorkingModel);
+  }
+
+  if (env.EW_HISTORY) {
+    try {
+      const cached = await env.EW_HISTORY.get(MODELS_CACHE_KEY, "json");
+      if (cached && Array.isArray(cached.models) && now - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
+        memoryModelsCache = cached;
+        return prioritizeLastModel(cached.models, memoryLastWorkingModel);
+      }
+    } catch {
+      // ignore cache read error
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+        env.GEMINI_API_KEY
+      )}`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) {
+      throw new Error(`Model-Discovery HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const sorted = parseAndSortGeminiModels(data.models, memoryLastWorkingModel);
+    if (sorted.length > 0) {
+      memoryModelsCache = { fetchedAt: now, models: sorted };
+      if (env.EW_HISTORY) {
+        await env.EW_HISTORY.put(MODELS_CACHE_KEY, JSON.stringify(memoryModelsCache)).catch(
+          () => {}
+        );
+      }
+      return sorted;
+    }
+  } catch (err) {
+    console.warn("Gemini model discovery failed, using fallback:", err.message);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // Fallback nur falls Discovery-Endpoint temporär nicht erreichbar ist
+  return prioritizeLastModel(["gemini-2.5-flash", "gemini-2.5-flash-lite"], memoryLastWorkingModel);
+}
+
+function prioritizeLastModel(models, lastWorking) {
+  if (lastWorking && models.includes(lastWorking)) {
+    return [lastWorking, ...models.filter((m) => m !== lastWorking)];
+  }
+  return models;
+}
+
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThinking) {
+  const generationConfig = {
+    temperature: 0.2,
+    responseMimeType: "application/json",
+  };
+
+  if (includeThinking) {
+    const thinkingCfg = getThinkingConfigForModel(modelName);
+    if (thinkingCfg) {
+      generationConfig.thinkingConfig = thinkingCfg;
+    }
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    modelName
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  return fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents,
+        generationConfig,
+      }),
+    },
+    GEMINI_TIMEOUT_MS
+  );
+}
+
+async function callGeminiWithFailover(env, contents) {
+  const models = await discoverGeminiModels(env);
+  const errors = [];
+
+  for (const modelName of models) {
+    try {
+      let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true);
+
+      // Bei HTTP 400 einmal sauber ohne thinkingConfig wiederholen
+      if (res.status === 400 && getThinkingConfigForModel(modelName)) {
+        res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false);
+      }
+
+      if (res.ok) {
+        const payload = await res.json();
+        const text =
+          payload?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || "")
+            .join("")
+            .trim() || "";
+
+        if (!text) {
+          errors.push(`${modelName}: Leere Antwort von Gemini`);
+          continue;
+        }
+
+        // Letztes funktionierendes Modell cachen
+        if (memoryLastWorkingModel !== modelName) {
+          memoryLastWorkingModel = modelName;
+          if (env.EW_HISTORY) {
+            await env.EW_HISTORY.put(LAST_MODEL_KEY, modelName).catch(() => {});
+          }
+        }
+
+        return { modelUsed: modelName, rawText: text };
+      }
+
+      const errBody = await res.text().catch(() => "");
+      errors.push(`${modelName}: HTTP ${res.status} ${errBody.slice(0, 160)}`);
+
+      // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx
+      if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
+        continue;
+      }
+
+      // Bei Auth-Fehlern (401/403) sofort abbrechen
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(`Gemini API Auth-Fehler (HTTP ${res.status}): Bitte GEMINI_API_KEY prüfen.`);
+      }
+    } catch (err) {
+      if (err.name === "AbortError") {
+        errors.push(`${modelName}: Timeout nach ${GEMINI_TIMEOUT_MS / 1000}s`);
+        continue;
+      }
+      if (err.message.includes("Auth-Fehler")) {
+        throw err;
+      }
+      errors.push(`${modelName}: ${err.message}`);
+    }
+  }
+
+  throw new Error(`Alle Gemini-Modelle fehlgeschlagen: ${errors.join(" | ")}`);
+}
+
+// ---------------------------------------------------------------------------
+// Prompt & Response-Normalisierung für XAGUSD Elliott-Wellen
+// ---------------------------------------------------------------------------
+
+function buildElliottWavePrompt(previousContext, note, imageMetas) {
+  const contextBlock = previousContext
+    ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der neue Chart eine Schlüsselmarke gebrochen hat):\n${
+        typeof previousContext === "string"
+          ? previousContext
+          : JSON.stringify(previousContext, null, 2)
+      }\n`
+    : "\nKein vorheriger Kontext übergeben – erstelle eine frische Erstzählung.\n";
+
+  const noteBlock = note ? `\nNOTIZ DES TRADERS:\n${note}\n` : "";
+  const imagesBlock =
+    Array.isArray(imageMetas) && imageMetas.length > 0
+      ? `\nÜBERGEBENE CHART-BILDER (in genau dieser Reihenfolge):\n${imageMetas
+          .map(
+            (m, i) =>
+              `- Bild ${i + 1}: Timeframe="${m.timeframe || m.label}" · Titel="${m.title || m.label}"`
+          )
+          .join("\n")}\n`
+      : "";
+
+  return `Du bist ein hochspezialisierter technischer Analyst für **Silber (XAGUSD)** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
+
+AUFGABE:
+Analysiere ausschließlich den Silberpreis (**XAGUSD**) anhand der beigefügten Chart-Bilder. Ignoriere fremde Assets; falls im Chart kein XAGUSD erkennbar ist, weise im Feld "summary" deutlich darauf hin.
+Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
+
+MULTI-TIMEFRAME & CROC 3.0 LOCHSTREIFEN / INDIKATOR-SYNTHESE:
+- Wenn mehrere Zeitebenen (z. B. **1h** und **15m**) übergeben werden, führe zwingend eine **Top-Down-Synthese** durch: Nutze das höhere Timeframe (z. B. 1h) für übergeordnete Struktur, Haupttrend und maßgebliche Swing-Pivots, und das niedrigere Timeframe (z. B. 15m) für Sub-Wellen, präzises Einstiegs-/Trigger-Timing und enge Invalidierungsmarken.
+- Berücksichtige alle sichtbaren **Indikator- und Croc 3.0 Lochstreifen-Signale** (Farbwechsel/Trendstreifen, Lochstreifen-Bänder, Momentum-/Filterzustände, Divergenzen, dynamische Support-/Resistanz-Zonen) explizit in der Wahrscheinlichkeitsbewertung der Top-3-Zählungen, in der Begründung ("reasoning") sowie bei der Einordnung der Fibonacci-Schlüsselzonen.
+
+WICHTIG FÜR FIBONACCI-BERECHNUNG:
+Lies für jede der 3 Zählungen die exakten Preis-Pivots (XAGUSD-Kurse aus der Preisachse des Charts) als reine Zahlen ab:
+- "swingA": Startpunkt des relevanten Impuls-/Bezugs-Swings (z. B. Start Welle 1 oder A)
+- "swingB": Endpunkt dieses Bezugs-Swings (z. B. Ende Welle 1 oder A)
+- "swingC": Optionaler Endpunkt der nachfolgenden Korrektur (z. B. Ende Welle 2 oder B) für Extensions, sonst null.
+Unser Server berechnet daraus deterministisch alle Fibonacci-Retracements und -Extensions.
+${contextBlock}${noteBlock}${imagesBlock}
+ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtext außerhalb des JSON) nach exakt diesem Schema:
+{
+  "symbol": "XAGUSD",
+  "detectedPrice": 31.45,
+  "detectedTimeframes": ["15m", "1h"],
+  "marketBias": "bullish" | "bearish" | "neutral",
+  "summary": "Prägnante deutsche Gesamteinschätzung (2-4 Sätze) zur aktuellen XAGUSD-Wellenlage inkl. Multi-Timeframe-Abgleich.",
+  "indicatorSignals": {
+    "crocSummary": "Kurze deutsche Auswertung der sichtbaren Croc 3.0 Lochstreifen- & Indikatorsignale über die übergebenen Zeitebenen (z. B. 15m vs. 1h).",
+    "timeframeAlignment": "z. B. 1h bullish + 15m Pullback in Croc-Unterstützung (konfluent)",
+    "fiboConfluence": "Konkrete Konfluenz zwischen sichtbaren Indikator-/Lochstreifen-Zonen und den Fibonacci-Retracements/-Extensions."
+  },
+  "counts": [
+    {
+      "rank": 1,
+      "probability": 55,
+      "bias": "bullish" | "bearish" | "neutral",
+      "wavePhase": "z. B. Welle (iii) von 3 im Aufwärtsimpuls",
+      "degree": "z. B. Minor / Intermediate",
+      "reasoning": "Konkrete technische Begründung auf Deutsch (Wellenregeln, Überlappungen, Struktur, 15m/1h-Abgleich und Croc 3.0 Lochstreifen-Signale).",
+      "invalidation": 29.85,
+      "invalidationReason": "Kurze Begründung der Invalidierungsmarke.",
+      "targets": [
+        { "label": "Ziel 1 (Welle iii)", "price": 32.90 },
+        { "label": "Ziel 2 (Welle v)", "price": 34.20 }
+      ],
+      "pivots": {
+        "swingA": 28.40,
+        "swingB": 31.80,
+        "swingC": 30.10,
+        "pivotDescription": "A = Tief Welle 1 (28.40), B = Hoch Welle 1 (31.80), C = Tief Welle 2 (30.10)"
+      }
+    }
+  ],
+  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) für die nächste XAGUSD-Analyse inkl. Primärzählung, aktuellem Kurs, Schlüssel-Pivots, Croc-Status und Invalidierung."
+}`;
+}
+
+export function extractJsonObject(rawText) {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error("Gemini-Antwort enthielt kein gültiges JSON.");
+  }
+}
+
+export function normalizeAnalysis(raw) {
+  const biasSet = new Set(["bullish", "bearish", "neutral"]);
+  const normalizeBias = (b) => {
+    const v = String(b || "neutral").toLowerCase();
+    return biasSet.has(v) ? v : "neutral";
+  };
+
+  const rawCounts = Array.isArray(raw.counts) ? raw.counts.slice(0, 3) : [];
+  if (rawCounts.length === 0) {
+    throw new Error("Keine Elliott-Wellen-Zählungen in der Antwort enthalten.");
+  }
+
+  let counts = rawCounts.map((c, idx) => {
+    const prob = Number.isFinite(Number(c.probability)) ? Math.max(1, Math.round(Number(c.probability))) : 33;
+    const inv = Number(c.invalidation);
+    const targets = Array.isArray(c.targets)
+      ? c.targets
+          .map((t) => ({
+            label: String(t?.label || "Ziel").trim(),
+            price: Number.isFinite(Number(t?.price)) ? roundSilver(Number(t.price)) : null,
+          }))
+          .filter((t) => t.price !== null && t.price > 0)
+      : [];
+
+    const fibonacci = calculateFibonacciLevels(c.pivots);
+
+    return {
+      rank: idx + 1,
+      probability: prob,
+      bias: normalizeBias(c.bias),
+      wavePhase: String(c.wavePhase || `Szenario ${idx + 1}`).trim(),
+      degree: String(c.degree || "Unbekannt").trim(),
+      reasoning: String(c.reasoning || "").trim(),
+      invalidation: Number.isFinite(inv) && inv > 0 ? roundSilver(inv) : null,
+      invalidationReason: String(c.invalidationReason || "").trim(),
+      targets,
+      pivots: c.pivots || null,
+      fibonacci,
+    };
+  });
+
+  // Wahrscheinlichkeiten sauber auf 100 % normalisieren
+  const totalProb = counts.reduce((sum, c) => sum + c.probability, 0);
+  if (totalProb > 0 && totalProb !== 100) {
+    let running = 0;
+    counts = counts.map((c, idx) => {
+      if (idx === counts.length - 1) {
+        return { ...c, probability: Math.max(1, 100 - running) };
+      }
+      const scaled = Math.max(1, Math.round((c.probability / totalProb) * 100));
+      running += scaled;
+      return { ...c, probability: scaled };
+    });
+  }
+
+  const detectedPrice = Number(raw.detectedPrice);
+  const detectedTimeframes = Array.isArray(raw.detectedTimeframes)
+    ? raw.detectedTimeframes.map((tf) => String(tf).trim()).filter(Boolean)
+    : [];
+
+  let indicatorSignals = null;
+  if (raw.indicatorSignals && typeof raw.indicatorSignals === "object") {
+    const crocSummary = String(raw.indicatorSignals.crocSummary || "").trim();
+    const timeframeAlignment = String(raw.indicatorSignals.timeframeAlignment || "").trim();
+    const fiboConfluence = String(raw.indicatorSignals.fiboConfluence || "").trim();
+    if (crocSummary || timeframeAlignment || fiboConfluence) {
+      indicatorSignals = { crocSummary, timeframeAlignment, fiboConfluence };
+    }
+  }
+
+  return {
+    symbol: "XAGUSD",
+    detectedPrice: Number.isFinite(detectedPrice) && detectedPrice > 0 ? roundSilver(detectedPrice) : null,
+    detectedTimeframes,
+    marketBias: normalizeBias(raw.marketBias || counts[0]?.bias),
+    summary: String(raw.summary || "").trim(),
+    indicatorSignals,
+    counts,
+    contextUpdate: String(raw.contextUpdate || raw.summary || "").trim(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Image Input Sanitization
+// ---------------------------------------------------------------------------
+
+const MAX_THUMBNAIL_CHARS = 55_000; // ~40 KB JPEG-Thumbnail für schnellen KV-Sync
+
+export function parseIncomingImages(rawImages) {
+  if (!Array.isArray(rawImages) || rawImages.length === 0) {
+    throw new Error("Mindestens 1 Chart-Bild im Feld 'images' erforderlich.");
+  }
+  if (rawImages.length > MAX_IMAGES_PER_REQUEST) {
+    throw new Error(`Maximal ${MAX_IMAGES_PER_REQUEST} Bilder pro Analyse erlaubt.`);
+  }
+
+  const allowedMime = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+
+  return rawImages.map((item, idx) => {
+    let mimeType = typeof item?.mimeType === "string" ? item.mimeType.toLowerCase().trim() : "";
+    let data = typeof item === "string" ? item : String(item?.data || "");
+    const rawTimeframe =
+      typeof item?.timeframe === "string" ? item.timeframe.trim().slice(0, 24) : "";
+    const rawLabel = typeof item?.label === "string" ? item.label.trim().slice(0, 64) : "";
+    const rawTitle = typeof item?.title === "string" ? item.title.trim().slice(0, 120) : "";
+
+    const timeframe = rawTimeframe || rawLabel || `Chart ${idx + 1}`;
+    const label = rawLabel || timeframe;
+    const title = rawTitle || (rawTimeframe && rawLabel && rawLabel !== rawTimeframe ? `${rawTimeframe} · ${rawLabel}` : label);
+
+    const dataUrlMatch = data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+    if (dataUrlMatch) {
+      mimeType = dataUrlMatch[1].toLowerCase();
+      data = dataUrlMatch[2];
+    }
+
+    data = data.replace(/\s+/g, "");
+    if (!data || data.length < 100) {
+      throw new Error(`Bild #${idx + 1} ist leer oder ungültig.`);
+    }
+    if (data.length > MAX_BASE64_BYTES_PER_IMAGE * 1.4) {
+      throw new Error(`Bild #${idx + 1} überschreitet die maximale Größe (6 MB).`);
+    }
+
+    if (!mimeType) mimeType = "image/jpeg";
+    if (mimeType === "image/jpg") mimeType = "image/jpeg";
+    if (!allowedMime.has(mimeType)) {
+      throw new Error(`Nicht unterstütztes Bildformat bei Bild #${idx + 1}: ${mimeType}`);
+    }
+
+    // Optionales kompaktes Thumbnail für KV-Vorschau validieren
+    let thumbnail = null;
+    if (typeof item?.thumbnail === "string") {
+      const cleanedThumb = item.thumbnail.trim();
+      if (
+        cleanedThumb.length > 50 &&
+        cleanedThumb.length <= MAX_THUMBNAIL_CHARS &&
+        /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(cleanedThumb)
+      ) {
+        thumbnail = cleanedThumb;
+      }
+    }
+
+    return { mimeType, data, timeframe, title, label, thumbnail };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// KV History Helpers
+// ---------------------------------------------------------------------------
+
+async function loadHistory(env) {
+  if (!env.EW_HISTORY) return [];
+  const data = await env.EW_HISTORY.get(HISTORY_KEY, "json");
+  return Array.isArray(data) ? data : [];
+}
+
+async function saveHistory(env, items) {
+  if (!env.EW_HISTORY) {
+    throw new Error("KV-Namespace EW_HISTORY ist nicht gebunden.");
+  }
+  const trimmed = items.slice(0, MAX_HISTORY_ITEMS);
+  await env.EW_HISTORY.put(HISTORY_KEY, JSON.stringify(trimmed));
+  return trimmed;
+}
+
+function generateEntryId() {
+  const rand = crypto.randomUUID().split("-")[0];
+  return `xag-${Date.now()}-${rand}`;
+}
+
+// ---------------------------------------------------------------------------
+// Route Handlers
+// ---------------------------------------------------------------------------
+
+async function handleAnalyze(request, env) {
+  if (!env.GEMINI_API_KEY) {
+    return jsonResponse(
+      { ok: false, error: "Server-Konfigurationsfehler: Secret GEMINI_API_KEY ist nicht gesetzt." },
+      500,
+      request,
+      env
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Ungültiger JSON-Body." }, 400, request, env);
+  }
+
+  let images;
+  try {
+    images = parseIncomingImages(body?.images);
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err.message }, 400, request, env);
+  }
+
+  const previousContext = body?.previousContext || null;
+  const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
+  const source = typeof body?.source === "string" ? body.source.trim().slice(0, 40) : "pwa";
+
+  const promptText = buildElliottWavePrompt(previousContext, note, images);
+
+  const parts = [{ text: promptText }];
+  for (const img of images) {
+    parts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.data,
+      },
+    });
+  }
+
+  try {
+    const { modelUsed, rawText } = await callGeminiWithFailover(env, [
+      { role: "user", parts },
+    ]);
+
+    const parsedJson = extractJsonObject(rawText);
+    const analysis = normalizeAnalysis(parsedJson);
+
+    // Falls Gemini keine Timeframes liefert, aus den übergebenen Chart-Metadaten ergänzen
+    if (analysis.detectedTimeframes.length === 0) {
+      const uniqueTfs = [...new Set(images.map((i) => i.timeframe).filter(Boolean))];
+      analysis.detectedTimeframes = uniqueTfs;
+    }
+
+    const entry = {
+      id: generateEntryId(),
+      createdAt: new Date().toISOString(),
+      symbol: "XAGUSD",
+      source,
+      modelUsed,
+      imageCount: images.length,
+      imageLabels: images.map((i) => i.label),
+      images: images.map(({ timeframe, title, label, thumbnail }) => ({
+        timeframe,
+        title,
+        label,
+        thumbnail: thumbnail || null,
+      })),
+      note,
+      usedPreviousContext: Boolean(previousContext),
+      analysis,
+    };
+
+    const existing = await loadHistory(env);
+    await saveHistory(env, [entry, ...existing]);
+
+    return jsonResponse({ ok: true, entry }, 200, request, env);
+  } catch (err) {
+    console.error("Analyze error:", err);
+    return jsonResponse(
+      { ok: false, error: err.message || "Analyse fehlgeschlagen." },
+      502,
+      request,
+      env
+    );
+  }
+}
+
+async function handleGetHistory(request, env) {
+  try {
+    const items = await loadHistory(env);
+    return jsonResponse({ ok: true, count: items.length, items }, 200, request, env);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Verlauf konnte nicht geladen werden." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
+async function handleDeleteHistory(request, env, id) {
+  if (!id) {
+    return jsonResponse({ ok: false, error: "Fehlende Eintrags-ID." }, 400, request, env);
+  }
+
+  try {
+    const items = await loadHistory(env);
+    const next = items.filter((item) => item.id !== id);
+    if (next.length === items.length) {
+      return jsonResponse({ ok: false, error: "Eintrag nicht gefunden." }, 404, request, env);
+    }
+    await saveHistory(env, next);
+    return jsonResponse(
+      { ok: true, deletedId: id, remaining: next.length },
+      200,
+      request,
+      env
+    );
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Löschen fehlgeschlagen." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Worker Entrypoint
+// ---------------------------------------------------------------------------
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: buildCorsHeaders(request, env),
+      });
+    }
+
+    const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+
+    if (request.method === "GET" && (pathname === "/" || pathname === "/health")) {
+      return jsonResponse(
+        {
+          ok: true,
+          service: "Silber EW & Fibo Pilot Worker",
+          symbol: "XAGUSD",
+          kvBound: Boolean(env.EW_HISTORY),
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        request,
+        env
+      );
+    }
+
+    // Alle übrigen Endpunkte sind per X-App-Token geschützt
+    const auth = verifyAuth(request, env);
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error }, auth.status, request, env);
+    }
+
+    if (request.method === "POST" && pathname === "/analyze") {
+      return handleAnalyze(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/history") {
+      return handleGetHistory(request, env);
+    }
+
+    const deleteMatch = pathname.match(/^\/history\/([^/]+)$/);
+    if (request.method === "DELETE" && deleteMatch) {
+      const id = decodeURIComponent(deleteMatch[1]);
+      return handleDeleteHistory(request, env, id);
+    }
+
+    return jsonResponse({ ok: false, error: "Route nicht gefunden." }, 404, request, env);
+  },
+};

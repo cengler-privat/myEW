@@ -1,0 +1,14 @@
+name = "silber-ew-fibo-pilot"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Nach dem Erstellen des KV-Namespace (`npx wrangler kv namespace create EW_HISTORY`)
+# die ausgegebene ID hier eintragen:
+[[kv_namespaces]]
+binding = "EW_HISTORY"
+id = "cc26ed4668914f549b57ff8be2792014"
+
+[vars]
+# Optional: Komma-separierte Liste erlaubter Origins (z. B. "https://DEINNAME.github.io,https://www.tradingview.com")
+# "*" erlaubt alle Origins (Auth erfolgt zusätzlich strikt über X-App-Token).
+ALLOWED_ORIGINS = "*"

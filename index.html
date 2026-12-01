@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Silber EW" />
+  <meta name="description" content="Silber EW & Fibo Pilot – Top-3 Elliott-Wellen-Zählungen und deterministische Fibonacci-Level exklusiv für XAGUSD." />
+
+  <title>Silber EW &amp; Fibo Pilot · XAGUSD</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-512.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">Ag</div>
+        <div class="brand-text">
+          <h1>Silber EW &amp; Fibo Pilot</h1>
+          <div class="brand-sub">
+            <span class="pill pill-silver">XAGUSD</span>
+            <span id="syncStatusPill" class="pill pill-muted">Nicht verbunden</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="installPwaBtn" class="btn btn-ghost btn-sm hidden" title="Als App installieren">
+          Installieren
+        </button>
+        <button type="button" id="syncBtn" class="btn btn-ghost btn-sm" title="Verlauf aus Cloudflare KV synchronisieren">
+          <span class="icon-spin-target" id="syncIcon">↻</span>
+          <span class="hide-xs">Sync</span>
+        </button>
+        <button type="button" id="openSettingsBtn" class="btn btn-secondary btn-sm" title="Worker-URL &amp; App-Token konfigurieren">
+          ⚙ <span class="hide-xs">Setup</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Setup Hint Banner -->
+    <section id="setupBanner" class="banner banner-warn hidden" role="status">
+      <div class="banner-text">
+        <strong>Worker noch nicht konfiguriert:</strong> Hinterlege deine Cloudflare Worker-URL und deinen <code>X-App-Token</code>, um Analysen zu starten und zwischen MacBook &amp; Smartphone zu synchronisieren.
+      </div>
+      <button type="button" id="bannerSetupBtn" class="btn btn-primary btn-sm">Jetzt einrichten</button>
+    </section>
+
+    <!-- Main Content Grid -->
+    <main class="main-grid">
+      <!-- Left Column: Intake + Results -->
+      <div class="primary-col">
+        <!-- Chart Intake Card -->
+        <section class="card intake-card" aria-labelledby="intakeHeading">
+          <div class="card-header">
+            <div>
+              <h2 id="intakeHeading">Chart-Eingang (XAGUSD)</h2>
+              <p class="muted-sm">1–6 Charts · Upload, Kamera, Strg/Cmd+V oder Smartphone-Teilen</p>
+            </div>
+            <span id="queueCountBadge" class="pill pill-muted">0 Bilder</span>
+          </div>
+
+          <!-- Hidden File Inputs -->
+          <input type="file" id="fileInput" accept="image/*" multiple class="sr-only" />
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr-only" />
+
+          <!-- Dropzone -->
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Chart-Bilder hier ablegen oder klicken zum Auswählen">
+            <div class="dropzone-icon" aria-hidden="true">⬆</div>
+            <div class="dropzone-title">Charts ablegen oder <kbd>Strg</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd> drücken</div>
+            <div class="dropzone-sub">PNG, JPG oder WebP · automatische Komprimierung für schnellen Mobile-Upload</div>
+          </div>
+
+          <!-- Quick Intake Buttons -->
+          <div class="intake-actions">
+            <button type="button" id="pickFilesBtn" class="btn btn-secondary">
+              📁 Dateien / Galerie
+            </button>
+            <button type="button" id="cameraBtn" class="btn btn-secondary">
+              📷 Kamera
+            </button>
+            <button type="button" id="pasteBtn" class="btn btn-secondary">
+              📋 Einfügen
+            </button>
+            <button type="button" id="clearQueueBtn" class="btn btn-ghost hidden">
+              Leeren
+            </button>
+          </div>
+
+          <!-- Queued Images Preview -->
+          <div id="imageQueue" class="image-queue hidden" aria-live="polite"></div>
+
+          <!-- Optional Note -->
+          <div class="field-group">
+            <label for="noteInput" class="field-label">Optionale Notiz (z. B. Fokus, Zeitebene, News-Event)</label>
+            <input
+              type="text"
+              id="noteInput"
+              class="input"
+              maxlength="400"
+              placeholder="z. B. Prüfe ob Welle 2 bei 30.80 abgeschlossen ist..."
+            />
+          </div>
+
+          <!-- Context Continuity Toggle -->
+          <div class="context-box">
+            <label class="checkbox-row" for="useContextCheckbox">
+              <input type="checkbox" id="useContextCheckbox" checked />
+              <span>
+                <strong>Vorherigen XAGUSD-Kontext automatisch übernehmen</strong>
+                <small id="contextPreviewText" class="context-preview">Kein vorheriger Verlauf vorhanden – Erstzählung wird erstellt.</small>
+              </span>
+            </label>
+          </div>
+
+          <!-- Analyze CTA -->
+          <div class="analyze-row">
+            <button type="button" id="analyzeBtn" class="btn btn-primary btn-lg" disabled>
+              <span id="analyzeBtnSpinner" class="spinner hidden" aria-hidden="true"></span>
+              <span id="analyzeBtnLabel">XAGUSD analysieren (Top-3 EW + Fibos)</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Analysis Result Card -->
+        <section id="resultSection" class="card result-card hidden" aria-live="polite">
+          <div class="result-header">
+            <div>
+              <div class="result-badges" id="resultBadges"></div>
+              <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
+              <p id="resultMeta" class="muted-sm"></p>
+            </div>
+            <div class="result-price-box" id="resultPriceBox">
+              <span class="price-label">XAGUSD</span>
+              <strong id="resultPrice">—</strong>
+            </div>
+          </div>
+
+          <div class="summary-box" id="resultSummary"></div>
+
+          <!-- Synchronisierte Chart-Vorschauen (z. B. 15m & 1h Dual-Chart) -->
+          <div id="resultSnapshots" class="snapshots-section hidden"></div>
+
+          <!-- Croc 3.0 Lochstreifen & Multi-Timeframe Indikator-Signale -->
+          <div id="resultIndicators" class="indicator-signals-box hidden"></div>
+
+          <!-- Top-3 Counts Container -->
+          <div id="countsContainer" class="counts-stack"></div>
+
+          <!-- Context Update Box -->
+          <details class="context-details">
+            <summary>Gespeicherter Übergabe-Kontext für Folgeanalysen</summary>
+            <p id="resultContextUpdate" class="context-update-text"></p>
+          </details>
+        </section>
+
+        <!-- Empty Result State -->
+        <section id="emptyResultState" class="card empty-state">
+          <div class="empty-icon" aria-hidden="true">∿</div>
+          <h3>Bereit für deine erste Silber-Analyse</h3>
+          <p class="muted-sm">
+            Füge 1 bis 6 XAGUSD-Charts ein (z. B. Daily + 4H + 1H). Der Worker ermittelt per Gemini Vision die Top-3 Elliott-Wellen-Zählungen und berechnet alle Fibonacci-Retracements &amp; -Extensions deterministisch nach.
+          </p>
+        </section>
+      </div>
+
+      <!-- Right Column: Synced History -->
+      <aside class="sidebar-col" aria-labelledby="historyHeading">
+        <section class="card history-card">
+          <div class="card-header">
+            <div>
+              <h2 id="historyHeading">Verlauf (KV-Sync)</h2>
+              <p class="muted-sm">Synchronisiert zwischen MacBook &amp; Smartphone</p>
+            </div>
+            <span id="historyCountBadge" class="pill pill-muted">0</span>
+          </div>
+
+          <div id="historyList" class="history-list">
+            <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Verbindung &amp; Sync konfigurieren</h2>
+        <button type="button" id="closeSettingsBtn" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+
+      <form id="settingsForm" class="modal-body">
+        <div class="field-group">
+          <label for="workerUrlInput" class="field-label">Cloudflare Worker URL</label>
+          <input
+            type="url"
+            id="workerUrlInput"
+            class="input"
+            required
+            placeholder="https://silber-ew-fibo-pilot.DEINNAME.workers.dev"
+          />
+          <small class="field-hint">Ohne abschließenden Slash (z. B. aus <code>npx wrangler deploy</code>).</small>
+        </div>
+
+        <div class="field-group">
+          <label for="appTokenInput" class="field-label">App-Token (<code>X-App-Token</code>)</label>
+          <div class="input-with-btn">
+            <input
+              type="password"
+              id="appTokenInput"
+              class="input"
+              required
+              autocomplete="off"
+              placeholder="Dein gesetztes APP_TOKEN Secret"
+            />
+            <button type="button" id="toggleTokenBtn" class="btn btn-ghost btn-sm" aria-label="Token anzeigen">👁</button>
+          </div>
+          <small class="field-hint">Muss identisch mit dem Secret <code>APP_TOKEN</code> im Worker sein.</small>
+        </div>
+
+        <div id="testConnectionStatus" class="status-box hidden"></div>
+
+        <div class="modal-footer">
+          <button type="button" id="testConnectionBtn" class="btn btn-secondary">Verbindung testen</button>
+          <button type="submit" class="btn btn-primary">Speichern &amp; Sync</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal für Chart-Vorschauen -->
+  <div id="lightboxModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <div class="modal lightbox-modal">
+      <div class="modal-header">
+        <h2 id="lightboxTitle">Chart-Vorschau</h2>
+        <button type="button" id="closeLightboxBtn" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" class="lightbox-img" src="" alt="Chart-Vorschau" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./app.js" type="module"></script>
+</body>
+</html>
