@@ -250,6 +250,21 @@
               </div>
             </div>
           </details>
+
+          <!-- Zuklappbares Debug-Log direkt unter Croc-3.0-Drawer (nur sichtbar wenn im Setup aktiv) -->
+          <details id="debugLogPanel" class="optional-drawer debug-drawer hidden">
+            <summary class="optional-drawer-summary">
+              <span>🐞 Debug-Log</span>
+              <span class="pill pill-gold">Aktiv</span>
+            </summary>
+            <div class="optional-drawer-body">
+              <div class="debug-drawer-actions">
+                <button type="button" id="copyDebugLogBtn" class="btn btn-secondary btn-sm">Kopieren</button>
+                <button type="button" id="clearDebugLogBtn" class="btn btn-ghost btn-sm">Leeren</button>
+              </div>
+              <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
+            </div>
+          </details>
         </section>
 
         <!-- Analysis Result Card -->
@@ -392,21 +407,6 @@
         </section>
       </aside>
     </main>
-
-    <!-- Debug Log Panel (nur sichtbar wenn in ⚙ Setup aktiviert) -->
-    <section id="debugLogPanel" class="card debug-panel hidden" aria-labelledby="debugLogHeading">
-      <div class="card-header">
-        <div class="title-with-tip">
-          <h2 id="debugLogHeading">Debug-Log</h2>
-          <span class="pill pill-gold">Aktiv</span>
-        </div>
-        <div class="chat-header-actions">
-          <button type="button" id="copyDebugLogBtn" class="btn btn-secondary btn-sm">Kopieren</button>
-          <button type="button" id="clearDebugLogBtn" class="btn btn-ghost btn-sm">Leeren</button>
-        </div>
-      </div>
-      <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
-    </section>
   </div>
 
   <!-- Settings Modal -->
