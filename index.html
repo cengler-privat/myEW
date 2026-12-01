@@ -56,38 +56,54 @@
       <button type="button" id="bannerSetupBtn" class="btn btn-primary btn-sm">Jetzt einrichten</button>
     </section>
 
+    <!-- Live XAGUSD TradingView Widget (volle Breite, höhenverstellbar) -->
+    <section id="liveChartSection" class="card live-chart-card" aria-labelledby="liveChartHeading">
+      <div class="live-chart-header">
+        <div class="live-chart-title-wrap">
+          <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
+          <select id="tvSymbolSelect" class="tv-select" aria-label="Silber-Feed wählen">
+            <option value="OANDA:XAGUSD">OANDA:XAGUSD</option>
+            <option value="TVC:SILVER">TVC:SILVER</option>
+            <option value="FX_IDC:XAGUSD">FX_IDC:XAGUSD</option>
+          </select>
+        </div>
+        <div class="tv-controls">
+          <div id="tvTimeframeGroup" class="tv-tf-group" role="group" aria-label="Timeframe">
+            <button type="button" class="tv-tf-btn" data-tv-interval="1">1m</button>
+            <button type="button" class="tv-tf-btn" data-tv-interval="15">15m</button>
+            <button type="button" class="tv-tf-btn active" data-tv-interval="60">1H</button>
+            <button type="button" class="tv-tf-btn" data-tv-interval="240">4H</button>
+            <button type="button" class="tv-tf-btn" data-tv-interval="D">1D</button>
+          </div>
+          <div id="tvSizeGroup" class="tv-tf-group" role="group" aria-label="Chart-Höhe">
+            <button type="button" class="tv-tf-btn" data-tv-height="380" title="Kompakt (380px)">S</button>
+            <button type="button" class="tv-tf-btn active" data-tv-height="540" title="Standard (540px)">M</button>
+            <button type="button" class="tv-tf-btn" data-tv-height="740" title="Groß (740px)">L</button>
+          </div>
+          <button type="button" id="toggleLiveChartBtn" class="btn btn-ghost btn-sm" aria-expanded="true">
+            Einklappen
+          </button>
+        </div>
+      </div>
+      <div id="tvWidgetWrap" class="tv-widget-wrap">
+        <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame"></div>
+        <div
+          id="tvResizeHandle"
+          class="tv-resize-handle"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Chart-Höhe per Ziehen anpassen"
+          title="Ziehen, um die Chart-Höhe stufenlos anzupassen"
+        >
+          <span class="tv-resize-grip" aria-hidden="true"></span>
+        </div>
+      </div>
+    </section>
+
     <!-- Main Content Grid -->
     <main class="main-grid">
-      <!-- Left Column: Live Chart + Intake + Results + Chat -->
+      <!-- Left Column: Intake + Results + Chat -->
       <div class="primary-col">
-        <!-- Live XAGUSD TradingView Widget -->
-        <section id="liveChartSection" class="card live-chart-card" aria-labelledby="liveChartHeading">
-          <div class="live-chart-header">
-            <div class="live-chart-title-wrap">
-              <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
-              <select id="tvSymbolSelect" class="tv-select" aria-label="Silber-Feed wählen">
-                <option value="OANDA:XAGUSD">OANDA:XAGUSD</option>
-                <option value="TVC:SILVER">TVC:SILVER</option>
-                <option value="FX_IDC:XAGUSD">FX_IDC:XAGUSD</option>
-              </select>
-            </div>
-            <div class="tv-controls">
-              <div id="tvTimeframeGroup" class="tv-tf-group" role="group" aria-label="Timeframe">
-                <button type="button" class="tv-tf-btn" data-tv-interval="15">15m</button>
-                <button type="button" class="tv-tf-btn active" data-tv-interval="60">1H</button>
-                <button type="button" class="tv-tf-btn" data-tv-interval="240">4H</button>
-                <button type="button" class="tv-tf-btn" data-tv-interval="D">1D</button>
-              </div>
-              <button type="button" id="toggleLiveChartBtn" class="btn btn-ghost btn-sm" aria-expanded="true">
-                Einklappen
-              </button>
-            </div>
-          </div>
-          <div id="tvWidgetWrap" class="tv-widget-wrap">
-            <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame"></div>
-          </div>
-        </section>
-
         <!-- Chart Intake Card -->
         <section class="card intake-card" aria-labelledby="intakeHeading">
           <div class="card-header">

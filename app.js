@@ -24,6 +24,7 @@ const state = {
   chatIncludeContext: true,
   tvSymbol: "OANDA:XAGUSD",
   tvInterval: "60",
+  tvHeight: 540,
   tvCollapsed: false,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
@@ -54,9 +55,11 @@ const el = {
 
   tvSymbolSelect: document.getElementById("tvSymbolSelect"),
   tvTimeframeGroup: document.getElementById("tvTimeframeGroup"),
+  tvSizeGroup: document.getElementById("tvSizeGroup"),
   toggleLiveChartBtn: document.getElementById("toggleLiveChartBtn"),
   tvWidgetWrap: document.getElementById("tvWidgetWrap"),
   tvWidgetContainer: document.getElementById("tvWidgetContainer"),
+  tvResizeHandle: document.getElementById("tvResizeHandle"),
 
   fileInput: document.getElementById("fileInput"),
   cameraInput: document.getElementById("cameraInput"),
@@ -216,6 +219,9 @@ function loadSettings() {
     if (typeof parsed.tvInterval === "string" && parsed.tvInterval.trim()) {
       state.tvInterval = parsed.tvInterval.trim();
     }
+    if (Number.isFinite(Number(parsed.tvHeight))) {
+      state.tvHeight = Math.min(960, Math.max(280, Math.round(Number(parsed.tvHeight))));
+    }
     if (typeof parsed.tvCollapsed === "boolean") {
       state.tvCollapsed = parsed.tvCollapsed;
     }
@@ -233,6 +239,7 @@ function saveSettings() {
       useContext: state.useContext,
       tvSymbol: state.tvSymbol,
       tvInterval: state.tvInterval,
+      tvHeight: state.tvHeight,
       tvCollapsed: state.tvCollapsed,
     })
   );
@@ -1292,11 +1299,67 @@ function wireEventListeners() {
     saveSettings();
     renderTradingViewWidget();
   });
+
+  el.tvSizeGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tv-height]");
+    if (!btn) return;
+    const nextHeight = Number(btn.getAttribute("data-tv-height"));
+    if (!Number.isFinite(nextHeight)) return;
+    state.tvHeight = Math.min(960, Math.max(280, Math.round(nextHeight)));
+    if (state.tvCollapsed) {
+      state.tvCollapsed = false;
+      saveSettings();
+      renderTradingViewWidget();
+    } else {
+      applyTvHeight();
+      saveSettings();
+    }
+  });
+
+  // Stufenloses Ziehen der Chart-Höhe (Maus & Touch)
+  el.tvResizeHandle.addEventListener("pointerdown", (startEvent) => {
+    startEvent.preventDefault();
+    const startY = startEvent.clientY;
+    const startHeight = state.tvHeight;
+    el.tvWidgetWrap.classList.add("tv-resizing");
+    el.tvResizeHandle.setPointerCapture(startEvent.pointerId);
+
+    const onMove = (moveEvent) => {
+      const deltaY = moveEvent.clientY - startY;
+      state.tvHeight = Math.min(960, Math.max(280, Math.round(startHeight + deltaY)));
+      applyTvHeight();
+    };
+
+    const onUp = (upEvent) => {
+      el.tvWidgetWrap.classList.remove("tv-resizing");
+      try {
+        el.tvResizeHandle.releasePointerCapture(upEvent.pointerId);
+      } catch {
+        // ignore
+      }
+      el.tvResizeHandle.removeEventListener("pointermove", onMove);
+      el.tvResizeHandle.removeEventListener("pointerup", onUp);
+      el.tvResizeHandle.removeEventListener("pointercancel", onUp);
+      saveSettings();
+    };
+
+    el.tvResizeHandle.addEventListener("pointermove", onMove);
+    el.tvResizeHandle.addEventListener("pointerup", onUp);
+    el.tvResizeHandle.addEventListener("pointercancel", onUp);
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Live TradingView Widget (XAGUSD)
 // ---------------------------------------------------------------------------
+
+function applyTvHeight() {
+  el.tvWidgetContainer.style.height = `${state.tvHeight}px`;
+  el.tvSizeGroup.querySelectorAll("[data-tv-height]").forEach((btn) => {
+    const h = Number(btn.getAttribute("data-tv-height"));
+    btn.classList.toggle("active", Math.abs(h - state.tvHeight) <= 20);
+  });
+}
 
 function renderTradingViewWidget() {
   el.tvSymbolSelect.value = state.tvSymbol;
@@ -1304,6 +1367,7 @@ function renderTradingViewWidget() {
     btn.classList.toggle("active", btn.getAttribute("data-tv-interval") === state.tvInterval);
   });
 
+  applyTvHeight();
   el.tvWidgetWrap.classList.toggle("hidden", state.tvCollapsed);
   el.toggleLiveChartBtn.textContent = state.tvCollapsed ? "Ausklappen" : "Einklappen";
   el.toggleLiveChartBtn.setAttribute("aria-expanded", String(!state.tvCollapsed));
