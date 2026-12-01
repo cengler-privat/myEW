@@ -261,6 +261,100 @@ kbd {
   box-shadow: var(--shadow);
 }
 
+/* Live TradingView Chart Card */
+.live-chart-card {
+  padding: 12px 14px;
+}
+
+.live-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.live-chart-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-chart-title-wrap h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.tv-select {
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+.tv-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tv-tf-group {
+  display: inline-flex;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.tv-tf-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.tv-tf-btn:hover {
+  color: var(--text-primary);
+}
+
+.tv-tf-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent);
+}
+
+.tv-widget-wrap {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #090d16;
+}
+
+.tv-widget-frame {
+  width: 100%;
+  height: 360px;
+}
+
+@media (min-width: 640px) {
+  .tv-widget-frame {
+    height: 430px;
+  }
+}
+
 .card-header {
   display: flex;
   align-items: flex-start;

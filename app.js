@@ -22,6 +22,9 @@ const state = {
   appToken: "",
   useContext: true,
   chatIncludeContext: true,
+  tvSymbol: "OANDA:XAGUSD",
+  tvInterval: "60",
+  tvCollapsed: false,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
   isRecording: false,
@@ -48,6 +51,12 @@ const el = {
   openSettingsBtn: document.getElementById("openSettingsBtn"),
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
+
+  tvSymbolSelect: document.getElementById("tvSymbolSelect"),
+  tvTimeframeGroup: document.getElementById("tvTimeframeGroup"),
+  toggleLiveChartBtn: document.getElementById("toggleLiveChartBtn"),
+  tvWidgetWrap: document.getElementById("tvWidgetWrap"),
+  tvWidgetContainer: document.getElementById("tvWidgetContainer"),
 
   fileInput: document.getElementById("fileInput"),
   cameraInput: document.getElementById("cameraInput"),
@@ -201,6 +210,15 @@ function loadSettings() {
     state.workerUrl = normalizeUrl(parsed.workerUrl || "");
     state.appToken = String(parsed.appToken || "").trim();
     state.useContext = parsed.useContext !== false;
+    if (typeof parsed.tvSymbol === "string" && parsed.tvSymbol.trim()) {
+      state.tvSymbol = parsed.tvSymbol.trim();
+    }
+    if (typeof parsed.tvInterval === "string" && parsed.tvInterval.trim()) {
+      state.tvInterval = parsed.tvInterval.trim();
+    }
+    if (typeof parsed.tvCollapsed === "boolean") {
+      state.tvCollapsed = parsed.tvCollapsed;
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -213,6 +231,9 @@ function saveSettings() {
       workerUrl: state.workerUrl,
       appToken: state.appToken,
       useContext: state.useContext,
+      tvSymbol: state.tvSymbol,
+      tvInterval: state.tvInterval,
+      tvCollapsed: state.tvCollapsed,
     })
   );
 }
@@ -1250,6 +1271,75 @@ function wireEventListeners() {
   });
 
   el.chatMicBtn.addEventListener("click", toggleVoiceInput);
+
+  // Live TradingView Widget Controls
+  el.tvSymbolSelect.addEventListener("change", () => {
+    state.tvSymbol = el.tvSymbolSelect.value;
+    saveSettings();
+    renderTradingViewWidget();
+  });
+
+  el.tvTimeframeGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tv-interval]");
+    if (!btn) return;
+    state.tvInterval = btn.getAttribute("data-tv-interval") || "60";
+    saveSettings();
+    renderTradingViewWidget();
+  });
+
+  el.toggleLiveChartBtn.addEventListener("click", () => {
+    state.tvCollapsed = !state.tvCollapsed;
+    saveSettings();
+    renderTradingViewWidget();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Live TradingView Widget (XAGUSD)
+// ---------------------------------------------------------------------------
+
+function renderTradingViewWidget() {
+  el.tvSymbolSelect.value = state.tvSymbol;
+  el.tvTimeframeGroup.querySelectorAll("[data-tv-interval]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-tv-interval") === state.tvInterval);
+  });
+
+  el.tvWidgetWrap.classList.toggle("hidden", state.tvCollapsed);
+  el.toggleLiveChartBtn.textContent = state.tvCollapsed ? "Ausklappen" : "Einklappen";
+  el.toggleLiveChartBtn.setAttribute("aria-expanded", String(!state.tvCollapsed));
+
+  el.tvWidgetContainer.innerHTML = "";
+  if (state.tvCollapsed) return;
+
+  const inner = document.createElement("div");
+  inner.className = "tradingview-widget-container__widget";
+  inner.style.height = "100%";
+  inner.style.width = "100%";
+
+  const script = document.createElement("script");
+  script.type = "text/javascript";
+  script.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+  script.async = true;
+  script.textContent = JSON.stringify({
+    autosize: true,
+    symbol: state.tvSymbol,
+    interval: state.tvInterval,
+    timezone: "Europe/Berlin",
+    theme: "dark",
+    style: "1",
+    locale: "de_DE",
+    backgroundColor: "rgba(9, 13, 22, 1)",
+    gridColor: "rgba(35, 48, 70, 0.35)",
+    allow_symbol_change: false,
+    hide_top_toolbar: false,
+    hide_legend: false,
+    save_image: false,
+    calendar: false,
+    support_host: "https://www.tradingview.com",
+  });
+
+  el.tvWidgetContainer.appendChild(inner);
+  el.tvWidgetContainer.appendChild(script);
 }
 
 // ---------------------------------------------------------------------------
@@ -1551,6 +1641,7 @@ async function init() {
   wireEventListeners();
   updateConfigurationUI();
   renderQueue();
+  renderTradingViewWidget();
   renderChatMessages();
   updateChatContextUI();
   await registerServiceWorker();
