@@ -34,7 +34,7 @@ const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
 const OHLC_CACHE_TTL_MS = 30_000;  // 30 Sekunden Cache pro Timeframe
 const LIVE_COOLDOWN_MS = 30_000;   // 30 Sekunden Cooldown zwischen Live-Analysen
 const LIVE_FEED_TIMEOUT_MS = 12_000;
-const DEFAULT_LIVE_TIMEFRAMES = ["15m", "1h", "4h"];
+const DEFAULT_LIVE_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
 // ---------------------------------------------------------------------------
 // CORS & HTTP Helpers
@@ -1345,7 +1345,7 @@ async function fetchLiveXagSnapshot(requestedTimeframes) {
     ? requestedTimeframes.map((tf) => normalizeLiveTfLabel(tf)).filter((tf) => allowed.has(tf))
     : [];
 
-  const finalIntervals = normalized.length > 0 ? normalized.slice(0, 4) : DEFAULT_LIVE_TIMEFRAMES;
+  const finalIntervals = normalized.length > 0 ? normalized.slice(0, 6) : DEFAULT_LIVE_TIMEFRAMES;
 
   const results = await Promise.all(
     finalIntervals.map(async (interval) => {
@@ -1367,7 +1367,7 @@ async function fetchLiveXagSnapshot(requestedTimeframes) {
   };
 }
 
-function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas, analysisMode = "standard") {
+function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas) {
   const contextBlock = previousContext
     ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der Kurs eine Schlüsselmarke gebrochen hat):\n${
         typeof previousContext === "string"
@@ -1377,17 +1377,6 @@ function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMe
     : "\nKein vorheriger Kontext übergeben – erstelle eine frische Erstzählung.\n";
 
   const noteBlock = note ? `\nNOTIZ DES TRADERS:\n${note}\n` : "";
-
-  const modeInstructions =
-    analysisMode === "intraday"
-      ? `\nANALYSE-FOKUS: **INTRADAY / SUB-WELLEN-ZOOM (1m / 5m / 15m)**
-- Zoome gezielt in die **feine Unterwellenzählung** (Minuette / Subminuette, interne a-b-c / Triangle / i-ii-iii-iv-v) innerhalb der übergeordneten Wellenlage aus dem bisherigen Kontext.
-- Wähle **enge, präzise Intraday-Swing-Pivots (A, B, C)** aus dem 5m/15m-Chart, sodass die deterministischen Fibonacci-Level und die **Invalidierung** eng am aktuellen Kurs für konkretes Einstiegs- & Trigger-Timing liegen.\n`
-      : analysisMode === "macro"
-      ? `\nANALYSE-FOKUS: **BIG PICTURE / MAKRO-STRUKTUR (1h / 4h / 1d)**
-- Fokussiere dich auf die übergeordnete Tages- und Mehrtages-Wellenstruktur (Intermediate / Primary) sowie große Haupt-Swings (A, B, C) aus 4h/1d.\n`
-      : `\nANALYSE-FOKUS: **STANDARD MULTI-TIMEFRAME (15m / 1h / 4h)**
-- Führe eine Top-Down-Synthese (4h/1h für Hauptstruktur & Pivots, 15m für Sub-Wellen & Timing) durch.\n`;
 
   const hasImages = Array.isArray(imageMetas) && imageMetas.length > 0;
   const imagesBlock = hasImages
@@ -1409,22 +1398,22 @@ function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMe
     macd: s.metrics.macd,
     atr14: s.metrics.atr14,
     detectedSwingPivots: s.metrics.pivots,
-    last28Candles: s.metrics.recentCandles,
+    last16Candles: s.metrics.recentCandles.slice(-16),
   }));
 
   return `Du bist ein hochspezialisierter technischer Analyst für **Silber (XAGUSD)** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
 
-AUFGABE:
-Analysiere den aktuellen Silberpreis (**XAGUSD**, exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über die Zeitebenen ${liveSnapshot.series
+AUFGABE – KONSISTENTE MULTI-SCALE TOP-DOWN-ANALYSE (ALLE 3 EBENEN IN EINEM JSON):
+Analysiere den aktuellen Silberpreis (**XAGUSD**, exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über alle 6 Zeitebenen (${liveSnapshot.series
     .map((s) => s.label)
-    .join(", ")}.
-${modeInstructions}Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
+    .join(", ")}).
 
-EXAKTE PIVOTS FÜR DETERMINISTISCHE FIBONACCI-BERECHNUNG:
-Nutze für jede Zählung die exakten Preise aus den OHLC-Daten / Swing-Pivots (3 Nachkommastellen):
-- "swingA": Startpunkt des Bezugs-Swings
-- "swingB": Endpunkt des Bezugs-Swings
-- "swingC": Optionaler Endpunkt der Korrektur für Extensions, sonst null.
+Erstelle **3 in sich konsistente Zoom-Ebenen** (Top-Down von groß nach klein):
+1. **"macro" (Big Picture: 1h · 4h · 1d):** Übergeordnete Tages-/Mehrtages-Struktur (Primary / Intermediate), große Haupt-Swings (A, B, C).
+2. **"standard" (Standard: 15m · 1h · 4h):** Mittlere Swing-Struktur (Intermediate / Minor) innerhalb der Makro-Welle.
+3. **"intraday" (Intraday / Sub-Wellen: 1m · 5m · 15m):** Feine Unterwellenzählung (Minute / Minuette / Subminuette) innerhalb der Standard-Welle mit **engen Pivots (A, B, C), enger Invalidierung & konkretem Einstiegs-Trigger**.
+
+Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%) sowie exakte Swing-Pivots ("swingA", "swingB", "swingC") aus den OHLC-Daten für unsere deterministische Fibonacci-Berechnung.
 
 LIVE-MARKTDATEN (XAGUSD):
 ${JSON.stringify(compactSeries)}
@@ -1433,38 +1422,88 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
 {
   "symbol": "XAGUSD",
   "detectedPrice": ${liveSnapshot.livePrice || 31.45},
-  "detectedTimeframes": ${JSON.stringify(liveSnapshot.series.map((s) => s.label))},
-  "marketBias": "bullish" | "bearish" | "neutral",
-  "summary": "Prägnante deutsche Gesamteinschätzung (2-4 Sätze) zur aktuellen XAGUSD-Wellenlage inkl. Multi-Timeframe-Synthese.",
-  "indicatorSignals": {
-    "crocSummary": "Kurze deutsche Auswertung der Indikatorlage (EMA 20/50, RSI 14, MACD-Momentum/Divergenz, ATR – plus Croc 3.0 Lochstreifen falls Chartbild angehängt).",
-    "timeframeAlignment": "z. B. 4h/1h bullish + 15m Pullback in EMA20-Support",
-    "fiboConfluence": "Konkrete Konfluenz zwischen EMA-/Indikatorzonen (bzw. Croc 3.0) und den Fibonacci-Retracements/-Extensions."
-  },
-  "counts": [
-    {
-      "rank": 1,
-      "probability": 55,
-      "bias": "bullish" | "bearish" | "neutral",
-      "wavePhase": "z. B. Welle (iii) von 3 im Aufwärtsimpuls",
-      "degree": "z. B. Minor / Intermediate",
-      "reasoning": "Konkrete technische Begründung auf Deutsch (Wellenregeln, Struktur, Multi-Timeframe-Abgleich, RSI/MACD/EMA-Konfluenz).",
-      "invalidation": 29.85,
-      "invalidationReason": "Kurze Begründung der Invalidierungsmarke.",
-      "targets": [
-        { "label": "Ziel 1 (Welle iii)", "price": 32.90 },
-        { "label": "Ziel 2 (Welle v)", "price": 34.20 }
-      ],
-      "pivots": {
-        "swingA": 28.40,
-        "swingB": 31.80,
-        "swingC": 30.10,
-        "pivotDescription": "A = Tief Welle 1 (28.40), B = Hoch Welle 1 (31.80), C = Tief Welle 2 (30.10)"
-      }
+  "scales": {
+    "macro": {
+      "marketBias": "bullish" | "bearish" | "neutral",
+      "summary": "2-3 prägnante Sätze zur Big-Picture-Lage (1h/4h/1d).",
+      "indicatorSignals": {
+        "crocSummary": "Kurze Auswertung EMA/RSI/MACD/ATR (und ggf. Croc 3.0) auf 4h/1d.",
+        "timeframeAlignment": "z. B. 1d/4h bullish, 1h konsolidiert",
+        "fiboConfluence": "Schlüssel-Fibo-Konfluenz auf Big-Picture-Ebene."
+      },
+      "counts": [
+        {
+          "rank": 1,
+          "probability": 55,
+          "bias": "bullish" | "bearish" | "neutral",
+          "wavePhase": "z. B. Welle 3 (Primary)",
+          "degree": "Primary / Intermediate",
+          "reasoning": "Prägnante technische Begründung auf Deutsch.",
+          "invalidation": 38.20,
+          "invalidationReason": "Kurze Begründung.",
+          "targets": [{ "label": "Ziel 1", "price": 46.80 }, { "label": "Ziel 2", "price": 49.40 }],
+          "pivots": { "swingA": 38.19, "swingB": 45.01, "swingC": 42.58, "pivotDescription": "A=Tief, B=Hoch, C=Korrektur" }
+        }
+      ]
+    },
+    "standard": {
+      "marketBias": "bullish" | "bearish" | "neutral",
+      "summary": "2-3 prägnante Sätze zur Standard-Lage (15m/1h/4h).",
+      "indicatorSignals": { "crocSummary": "...", "timeframeAlignment": "...", "fiboConfluence": "..." },
+      "counts": [ /* exakt 3 Zählungen, Summe = 100% */ ]
+    },
+    "intraday": {
+      "marketBias": "bullish" | "bearish" | "neutral",
+      "summary": "2-3 prägnante Sätze zur feinen Intraday-Sub-Wellenlage (1m/5m/15m).",
+      "indicatorSignals": { "crocSummary": "...", "timeframeAlignment": "...", "fiboConfluence": "..." },
+      "counts": [ /* exakt 3 Zählungen mit engen Intraday-Pivots & enger Invalidierung, Summe = 100% */ ]
     }
-  ],
-  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) für die nächste XAGUSD-Analyse inkl. Primärzählung, exaktem Live-Kurs, Schlüssel-Pivots und Invalidierung."
+  },
+  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) über alle 3 Ebenen für die nächste XAGUSD-Analyse."
 }`;
+}
+
+export function normalizeMultiScaleAnalysis(raw, liveSnapshot) {
+  const scalesRaw = raw?.scales && typeof raw.scales === "object" ? raw.scales : null;
+  if (!scalesRaw) {
+    return normalizeAnalysis(raw);
+  }
+
+  const tfMap = {
+    intraday: ["1m", "5m", "15m"],
+    standard: ["15m", "1h", "4h"],
+    macro: ["1h", "4h", "1d"],
+  };
+
+  const scales = {};
+  for (const key of ["macro", "standard", "intraday"]) {
+    const block = scalesRaw[key];
+    if (block && Array.isArray(block.counts) && block.counts.length > 0) {
+      scales[key] = normalizeAnalysis({
+        symbol: "XAGUSD",
+        detectedPrice: liveSnapshot?.livePrice ?? raw.detectedPrice,
+        detectedTimeframes: tfMap[key],
+        marketBias: block.marketBias,
+        summary: block.summary,
+        indicatorSignals: block.indicatorSignals,
+        counts: block.counts,
+        contextUpdate: raw.contextUpdate || block.summary || "",
+      });
+    }
+  }
+
+  const base = scales.standard || scales.macro || scales.intraday;
+  if (!base) {
+    throw new Error("Keine gültigen Multi-Scale-Zählungen in der Antwort enthalten.");
+  }
+
+  return {
+    ...base,
+    detectedPrice: liveSnapshot?.livePrice ?? base.detectedPrice,
+    detectedTimeframes: liveSnapshot?.series?.map((s) => s.label) || base.detectedTimeframes,
+    contextUpdate: String(raw.contextUpdate || base.contextUpdate || "").trim(),
+    scales,
+  };
 }
 
 async function handleAnalyzeLive(request, env) {
@@ -1503,15 +1542,9 @@ async function handleAnalyzeLive(request, env) {
 
   try {
     const tLive0 = Date.now();
-    const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes);
+    const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes || DEFAULT_LIVE_TIMEFRAMES);
     const ohlcMs = Date.now() - tLive0;
-    const promptText = buildLiveElliottWavePrompt(
-      liveSnapshot,
-      previousContext,
-      note,
-      images,
-      analysisMode
-    );
+    const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
 
     const parts = [{ text: promptText }];
     for (const img of images) {
@@ -1530,7 +1563,7 @@ async function handleAnalyzeLive(request, env) {
     );
     const durationMs = Date.now() - tLive0;
     const parsedJson = extractJsonObject(rawText);
-    const analysis = normalizeAnalysis(parsedJson);
+    const analysis = normalizeMultiScaleAnalysis(parsedJson, liveSnapshot);
 
     // Exakten Live-Kurs aus Twelve Data übernehmen
     if (liveSnapshot.livePrice) {

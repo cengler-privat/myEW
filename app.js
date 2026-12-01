@@ -14,10 +14,11 @@ const MAX_QUEUE_IMAGES = 6;
 const MAX_IMAGE_DIM = 1600;
 const JPEG_QUALITY = 0.86;
 const LABEL_OPTIONS = ["Chart", "Weekly", "Daily", "4H", "1H", "15m", "5m"];
+const ALL_LIVE_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
 const LIVE_MODES = {
-  intraday: { label: "Intraday", short: "1m + 5m + 15m", timeframes: ["1m", "5m", "15m"] },
-  standard: { label: "Standard", short: "15m + 1h + 4h", timeframes: ["15m", "1h", "4h"] },
-  macro: { label: "Big Picture", short: "1h + 4h + 1d", timeframes: ["1h", "4h", "1d"] },
+  intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
+  standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
+  macro: { label: "Big Picture", short: "1h–1d", timeframes: ["1h", "4h", "1d"], chartInterval: "240" },
 };
 
 // ---------------------------------------------------------------------------
@@ -668,16 +669,16 @@ function updateAnalyzeButtonState() {
       : "";
     el.liveAnalyzeLabel.textContent =
       state.aiDepth === "deep"
-        ? `Tief-Analyse (${modeCfg.short}) läuft${elapsed}`
+        ? `Tief-Analyse (Alle Ebenen) läuft${elapsed}`
         : qLen > 0
-        ? `Analysiere ${modeCfg.label} + Chart${elapsed}`
-        : `Analysiere ${modeCfg.short}${elapsed}`;
+        ? `Hybrid-Analyse (Alle Ebenen + Chart)${elapsed}`
+        : `Analysiere alle Ebenen (1m–1d)${elapsed}`;
   } else if (remainingMs > 0) {
     el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid ${modeCfg.label} (${modeCfg.short}) + ${qLen} Chart(s)`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse (Alle Ebenen + ${qLen} Chart)`;
   } else {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse ${modeCfg.label} (${modeCfg.short})`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse XAGUSD (Alle Ebenen)`;
   }
 
   // Die 2 Screenshot-Buttons im Drawer aktivieren/deaktivieren
@@ -864,12 +865,11 @@ async function runLiveAnalysis() {
   updateAnalyzeButtonState();
 
   try {
-    const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
     const payload = {
-      analysisMode: state.liveMode,
+      analysisMode: "all",
       aiDepth: state.aiDepth,
       debug: state.debugMode,
-      timeframes: modeCfg.timeframes,
+      timeframes: ALL_LIVE_TIMEFRAMES,
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
         data: item.base64,
@@ -1102,15 +1102,26 @@ function renderFibonacciBlock(fibo) {
   `;
 }
 
+function getActiveScaleAnalysis(entry) {
+  if (!entry || !entry.analysis) return null;
+  const scales = entry.analysis.scales;
+  if (scales && typeof scales === "object") {
+    return scales[state.liveMode] || scales.standard || scales.macro || scales.intraday || entry.analysis;
+  }
+  return entry.analysis;
+}
+
 function renderActiveEntry() {
   const entry = state.history.find((i) => i.id === state.activeEntryId);
-  if (!entry || !entry.analysis) {
+  const a = getActiveScaleAnalysis(entry);
+  if (!entry || !a) {
     el.resultSection.classList.add("hidden");
     el.emptyResultState.classList.remove("hidden");
     return;
   }
 
-  const a = entry.analysis;
+  const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
+  const isMultiScale = Boolean(entry.analysis?.scales);
   el.emptyResultState.classList.add("hidden");
   el.resultSection.classList.remove("hidden");
 
@@ -1129,8 +1140,9 @@ function renderActiveEntry() {
 
   el.resultBadges.innerHTML = `
     <span class="pill pill-silver">XAGUSD</span>
+    ${isMultiScale ? `<span class="pill pill-accent">${escapeHtml(modeCfg.label)}</span>` : ""}
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
-    <span class="pill pill-accent">${escapeHtml(sourceLabel(entry.source))}</span>
+    <span class="pill pill-muted">${escapeHtml(sourceLabel(entry.source))}</span>
     ${deepBadge}
     ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
     ${tfBadges}
@@ -1225,12 +1237,16 @@ function renderActiveEntry() {
 }
 
 function renderLiveMetrics(entry) {
-  const metrics = Array.isArray(entry.liveMetrics) ? entry.liveMetrics : [];
-  if (metrics.length === 0) {
+  const allMetrics = Array.isArray(entry.liveMetrics) ? entry.liveMetrics : [];
+  if (allMetrics.length === 0) {
     el.resultLiveMetrics.classList.add("hidden");
     el.resultLiveMetrics.innerHTML = "";
     return;
   }
+
+  const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
+  const filtered = allMetrics.filter((m) => modeCfg.timeframes.includes(m.timeframe));
+  const metrics = filtered.length > 0 ? filtered : allMetrics;
 
   const cardsHtml = metrics
     .map((m) => {
@@ -1606,8 +1622,11 @@ function wireEventListeners() {
     const nextMode = btn.getAttribute("data-live-mode");
     if (!LIVE_MODES[nextMode]) return;
     state.liveMode = nextMode;
+    state.tvInterval = LIVE_MODES[nextMode].chartInterval;
     saveSettings();
     updateAnalyzeButtonState();
+    renderActiveEntry();
+    renderTradingViewWidget();
   });
 
   el.liveAnalyzeBtn.addEventListener("click", runLiveAnalysis);
@@ -2058,7 +2077,8 @@ function updateEwChartOverlays() {
   state.ewPriceLines = [];
 
   const entry = state.history.find((i) => i.id === state.activeEntryId) || state.history[0];
-  const counts = entry?.analysis?.counts || [];
+  const scaleAnalysis = getActiveScaleAnalysis(entry);
+  const counts = scaleAnalysis?.counts || [];
   const count = counts.find((c) => c.rank === state.ewScenarioRank) || counts[0] || null;
   const LWC = window.LightweightCharts;
 

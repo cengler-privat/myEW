@@ -48,6 +48,32 @@
       </div>
     </header>
 
+    <!-- Global Sticky Zoom-Leiste (steuert EW-Chart + Analyse-Ergebnis synchron) -->
+    <nav id="stickyZoomBar" class="sticky-zoom-bar" aria-label="Zoom-Ebene für Chart und Analyse">
+      <div class="sticky-zoom-left">
+        <span
+          class="sticky-zoom-label has-tooltip"
+          tabindex="0"
+          data-tooltip="Schaltet EW-Chart-Timeframe, Chart-Linien (Invalidierung/Ziele/Fibos) und die Top-3-Analyse synchron in 0 ms um."
+        >Ansicht ⓘ</span>
+        <div id="liveModeGroup" class="sticky-zoom-group" role="group" aria-label="Zoom-Ebene wählen">
+          <button type="button" class="sticky-zoom-btn" data-live-mode="intraday">
+            <strong>Intraday</strong>
+            <span>1m–15m</span>
+          </button>
+          <button type="button" class="sticky-zoom-btn active" data-live-mode="standard">
+            <strong>Standard</strong>
+            <span>15m–4h</span>
+          </button>
+          <button type="button" class="sticky-zoom-btn" data-live-mode="macro">
+            <strong>Big Picture</strong>
+            <span>1h–1d</span>
+          </button>
+        </div>
+      </div>
+      <span id="zoomSyncBadge" class="pill pill-accent hide-xs">Chart + Analyse synchron</span>
+    </nav>
+
     <!-- Setup Hint Banner -->
     <section id="setupBanner" class="banner banner-warn hidden" role="status">
       <div class="banner-text">
@@ -178,23 +204,9 @@
 
           <!-- Primary 1-Click Live OHLC / Hybrid CTA -->
           <div class="live-analyze-box">
-            <div id="liveModeGroup" class="live-mode-group" role="group" aria-label="Analyse-Zeitebenen wählen">
-              <button type="button" class="live-mode-btn has-tooltip" data-live-mode="intraday" data-tooltip="Sub-Wellen-Zoom (Minuette/Subminuette) mit engen Intraday-Pivots & engem Stop">
-                <strong>Intraday</strong>
-                <span>1m · 5m · 15m</span>
-              </button>
-              <button type="button" class="live-mode-btn active has-tooltip" data-live-mode="standard" data-tooltip="Multi-Timeframe-Standard (Minor/Intermediate) für Swing-Struktur & Timing">
-                <strong>Standard</strong>
-                <span>15m · 1h · 4h</span>
-              </button>
-              <button type="button" class="live-mode-btn has-tooltip" data-live-mode="macro" data-tooltip="Übergeordnete Tages- & Mehrtages-Struktur (Intermediate/Primary)">
-                <strong>Big Picture</strong>
-                <span>1h · 4h · 1d</span>
-              </button>
-            </div>
             <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
               <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-              <span id="liveAnalyzeLabel">⚡ Live-Analyse Standard (15m + 1h + 4h)</span>
+              <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD (Alle Ebenen)</span>
             </button>
             <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
           </div>
