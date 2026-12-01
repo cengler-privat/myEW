@@ -326,11 +326,13 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThinking) {
+async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThinking, options = {}) {
   const generationConfig = {
-    temperature: 0.2,
-    responseMimeType: "application/json",
+    temperature: typeof options.temperature === "number" ? options.temperature : 0.2,
   };
+  if (options.responseMimeType !== null) {
+    generationConfig.responseMimeType = options.responseMimeType || "application/json";
+  }
 
   if (includeThinking) {
     const thinkingCfg = getThinkingConfigForModel(modelName);
@@ -343,31 +345,39 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
     modelName
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const payload = {
+    contents,
+    generationConfig,
+  };
+
+  if (options.systemInstruction) {
+    payload.systemInstruction = {
+      parts: [{ text: options.systemInstruction }],
+    };
+  }
+
   return fetchWithTimeout(
     url,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents,
-        generationConfig,
-      }),
+      body: JSON.stringify(payload),
     },
     GEMINI_TIMEOUT_MS
   );
 }
 
-async function callGeminiWithFailover(env, contents) {
+async function callGeminiWithFailover(env, contents, options = {}) {
   const models = await discoverGeminiModels(env);
   const errors = [];
 
   for (const modelName of models) {
     try {
-      let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true);
+      let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true, options);
 
       // Bei HTTP 400 einmal sauber ohne thinkingConfig wiederholen
       if (res.status === 400 && getThinkingConfigForModel(modelName)) {
-        res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false);
+        res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false, options);
       }
 
       if (res.ok) {
@@ -824,6 +834,122 @@ async function handleDeleteHistory(request, env, id) {
   }
 }
 
+async function handleChat(request, env) {
+  if (!env.GEMINI_API_KEY) {
+    return jsonResponse(
+      { ok: false, error: "Server-Konfigurationsfehler: Secret GEMINI_API_KEY ist nicht gesetzt." },
+      500,
+      request,
+      env
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Ungültiger JSON-Body." }, 400, request, env);
+  }
+
+  const message = typeof body?.message === "string" ? body.message.trim().slice(0, 4000) : "";
+  if (!message) {
+    return jsonResponse({ ok: false, error: "Bitte eine Frage im Feld 'message' übergeben." }, 400, request, env);
+  }
+
+  const includeContext = body?.includeContext !== false;
+  let contextSection = "Kein spezifischer Chart-Kontext angehängt – beantworte die Frage allgemein fundiert mit Fokus auf Silber (XAGUSD), Elliott-Wellen, Fibonacci & Risikomanagement.";
+
+  if (includeContext) {
+    let activeEntry = body?.activeAnalysis || null;
+    let recentItems = [];
+
+    try {
+      const kvItems = await loadHistory(env);
+      if (!activeEntry && kvItems.length > 0) {
+        activeEntry = kvItems[0];
+      }
+      recentItems = kvItems.slice(0, 5).map((it) => ({
+        id: it.id,
+        createdAt: it.createdAt,
+        source: it.source,
+        detectedPrice: it.analysis?.detectedPrice ?? null,
+        marketBias: it.analysis?.marketBias ?? null,
+        timeframes: it.analysis?.detectedTimeframes ?? [],
+        primaryWave: it.analysis?.counts?.[0]?.wavePhase ?? "",
+        primaryProb: it.analysis?.counts?.[0]?.probability ?? null,
+        primaryInvalidation: it.analysis?.counts?.[0]?.invalidation ?? null,
+        contextUpdate: it.analysis?.contextUpdate ?? "",
+      }));
+    } catch {
+      // KV-Fehler blockiert Chat nicht
+    }
+
+    const sanitizedActive = activeEntry
+      ? {
+          createdAt: activeEntry.createdAt,
+          source: activeEntry.source,
+          note: activeEntry.note,
+          analysis: activeEntry.analysis || activeEntry,
+        }
+      : null;
+
+    if (sanitizedActive || recentItems.length > 0) {
+      contextSection = `AKTIVE XAGUSD-ANALYSE:\n${JSON.stringify(
+        sanitizedActive,
+        null,
+        2
+      )}\n\nLETZTE VERLAUFSEINTRÄGE (max. 5):\n${JSON.stringify(recentItems, null, 2)}`;
+    }
+  }
+
+  const systemInstruction = `Du bist der zentrale KI-Trading-Co-Pilot der App „Silber EW & Fibo Pilot“ für **Silber (XAGUSD)**.
+Du antwortest präzise, strukturiert und praxisnah auf **Deutsch** (kompakte Absätze, klare Bulletpoints, exakte XAGUSD-Kurse mit 3 Nachkommastellen).
+Du kannst sowohl Rückfragen zur aktuellen/letzten XAGUSD-Analyse (Top-3 Elliott-Wellen-Zählungen, deterministische Fibonacci-Level, Invalidierungen, 15m/1h-Konfluenz, Croc 3.0 Lochstreifen) beantworten als auch darüber hinausgehende Fragen zu Silber, Elliott-Wellen-Regeln, Fibonacci-Strategien, Trade-Management, CRV/Stop-Loss-Szenarien und Makro-Einflüssen.
+Erfinde keine falschen Live-Kurse außerhalb des Kontexts; weise kurz darauf hin, wenn ein aktueller Chart-Snapshot hilfreich wäre.
+
+${contextSection}`;
+
+  const rawHistory = Array.isArray(body?.history) ? body.history.slice(-14) : [];
+  const contents = [];
+  for (const turn of rawHistory) {
+    const role = turn?.role === "model" ? "model" : "user";
+    const text = typeof turn?.text === "string" ? turn.text.trim().slice(0, 3000) : "";
+    if (text) {
+      contents.push({ role, parts: [{ text }] });
+    }
+  }
+  contents.push({ role: "user", parts: [{ text: message }] });
+
+  try {
+    const { modelUsed, rawText } = await callGeminiWithFailover(env, contents, {
+      responseMimeType: null,
+      temperature: 0.35,
+      systemInstruction,
+    });
+
+    return jsonResponse(
+      {
+        ok: true,
+        reply: rawText,
+        modelUsed,
+        usedContext: includeContext,
+        timestamp: new Date().toISOString(),
+      },
+      200,
+      request,
+      env
+    );
+  } catch (err) {
+    console.error("Chat error:", err);
+    return jsonResponse(
+      { ok: false, error: err.message || "Chat-Antwort fehlgeschlagen." },
+      502,
+      request,
+      env
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Worker Entrypoint
 // ---------------------------------------------------------------------------
@@ -863,6 +989,10 @@ export default {
 
     if (request.method === "POST" && pathname === "/analyze") {
       return handleAnalyze(request, env);
+    }
+
+    if (request.method === "POST" && pathname === "/chat") {
+      return handleChat(request, env);
     }
 
     if (request.method === "GET" && pathname === "/history") {

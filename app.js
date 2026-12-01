@@ -4,6 +4,8 @@
  */
 
 const STORAGE_KEY = "silber_ew_settings_v1";
+const CHAT_STORAGE_KEY = "silber_ew_chat_v1";
+const MAX_CHAT_MESSAGES = 30;
 const SHARE_DB_NAME = "silber-ew-share-db";
 const SHARE_STORE_NAME = "shared-payload";
 const MAX_QUEUE_IMAGES = 6;
@@ -19,6 +21,12 @@ const state = {
   workerUrl: "",
   appToken: "",
   useContext: true,
+  chatIncludeContext: true,
+  chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
+  isChatting: false,
+  isRecording: false,
+  recognition: null,
+  voiceBaseText: "",
   queue: [], // { id, dataUrl, base64, mimeType, label, source }
   history: [],
   activeEntryId: null,
@@ -33,6 +41,7 @@ const state = {
 
 const el = {
   syncStatusPill: document.getElementById("syncStatusPill"),
+  jumpChatBtn: document.getElementById("jumpChatBtn"),
   installPwaBtn: document.getElementById("installPwaBtn"),
   syncBtn: document.getElementById("syncBtn"),
   syncIcon: document.getElementById("syncIcon"),
@@ -84,6 +93,23 @@ const el = {
   lightboxTitle: document.getElementById("lightboxTitle"),
   lightboxImg: document.getElementById("lightboxImg"),
   closeLightboxBtn: document.getElementById("closeLightboxBtn"),
+
+  chatSection: document.getElementById("chatSection"),
+  chatContextBadge: document.getElementById("chatContextBadge"),
+  clearChatBtn: document.getElementById("clearChatBtn"),
+  chatIncludeContext: document.getElementById("chatIncludeContext"),
+  chatContextHint: document.getElementById("chatContextHint"),
+  chatQuickPrompts: document.getElementById("chatQuickPrompts"),
+  chatMessages: document.getElementById("chatMessages"),
+  chatVoiceStatus: document.getElementById("chatVoiceStatus"),
+  chatVoiceStatusText: document.getElementById("chatVoiceStatusText"),
+  chatForm: document.getElementById("chatForm"),
+  chatInput: document.getElementById("chatInput"),
+  chatMicBtn: document.getElementById("chatMicBtn"),
+  chatMicLabel: document.getElementById("chatMicLabel"),
+  chatSendBtn: document.getElementById("chatSendBtn"),
+  chatSendSpinner: document.getElementById("chatSendSpinner"),
+  chatSendLabel: document.getElementById("chatSendLabel"),
 
   toastContainer: document.getElementById("toastContainer"),
 };
@@ -500,6 +526,7 @@ function buildPreviousContextPayload() {
 }
 
 function updateContextPreview() {
+  updateChatContextUI();
   const entry = getActiveContextSourceEntry();
   if (!entry) {
     el.contextPreviewText.textContent =
@@ -1179,6 +1206,328 @@ function wireEventListeners() {
     state.deferredInstallPrompt = null;
     el.installPwaBtn.classList.add("hidden");
   });
+
+  // Central Chat & Voice Input
+  el.jumpChatBtn.addEventListener("click", () => {
+    el.chatSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => el.chatInput.focus(), 250);
+  });
+
+  el.chatIncludeContext.addEventListener("change", () => {
+    state.chatIncludeContext = el.chatIncludeContext.checked;
+    updateChatContextUI();
+  });
+
+  el.clearChatBtn.addEventListener("click", () => {
+    if (state.chatMessages.length === 0) return;
+    state.chatMessages = [];
+    saveChatMessages();
+    renderChatMessages();
+    showToast("Chat-Verlauf geleert.", "ok");
+  });
+
+  el.chatQuickPrompts.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-prompt]");
+    if (!chip) return;
+    const prompt = chip.getAttribute("data-prompt") || "";
+    if (!prompt) return;
+    el.chatInput.value = prompt;
+    sendChatMessage(prompt);
+  });
+
+  el.chatForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = el.chatInput.value.trim();
+    if (text) sendChatMessage(text);
+  });
+
+  el.chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      const text = el.chatInput.value.trim();
+      if (text) sendChatMessage(text);
+    }
+  });
+
+  el.chatMicBtn.addEventListener("click", toggleVoiceInput);
+}
+
+// ---------------------------------------------------------------------------
+// Central AI Chat & Web Speech API (Spracheingabe de-DE)
+// ---------------------------------------------------------------------------
+
+function loadChatMessages() {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      state.chatMessages = parsed.slice(-MAX_CHAT_MESSAGES);
+    }
+  } catch {
+    state.chatMessages = [];
+  }
+}
+
+function saveChatMessages() {
+  try {
+    localStorage.setItem(
+      CHAT_STORAGE_KEY,
+      JSON.stringify(state.chatMessages.slice(-MAX_CHAT_MESSAGES))
+    );
+  } catch {
+    // ignore quota error
+  }
+}
+
+function formatChatMarkdown(rawText) {
+  const escaped = escapeHtml(rawText || "");
+  const lines = escaped.split(/\r?\n/);
+  const blocks = [];
+  let inList = false;
+
+  const formatInline = (s) =>
+    s
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const listMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (listMatch) {
+      if (!inList) {
+        blocks.push("<ul>");
+        inList = true;
+      }
+      blocks.push(`<li>${formatInline(listMatch[1])}</li>`);
+    } else {
+      if (inList) {
+        blocks.push("</ul>");
+        inList = false;
+      }
+      if (trimmed) {
+        blocks.push(`<p>${formatInline(trimmed)}</p>`);
+      }
+    }
+  }
+  if (inList) blocks.push("</ul>");
+  return blocks.join("") || `<p>${escaped}</p>`;
+}
+
+function updateChatContextUI() {
+  const entry = getActiveContextSourceEntry();
+  if (!state.chatIncludeContext) {
+    el.chatContextBadge.textContent = "Freier Modus";
+    el.chatContextBadge.className = "pill pill-muted";
+    el.chatContextHint.textContent =
+      "Freier Chat ohne Chart-Kontext – ideal für allgemeine Fragen zu Silber, EW-Regeln oder Risikomanagement.";
+    return;
+  }
+
+  el.chatContextBadge.textContent = entry ? "Mit Kontext" : "Kein Verlauf";
+  el.chatContextBadge.className = entry ? "pill pill-accent" : "pill pill-muted";
+
+  if (!entry) {
+    el.chatContextHint.textContent =
+      "Noch keine Analyse vorhanden – du kannst trotzdem jederzeit freie Fragen zu XAGUSD stellen.";
+    return;
+  }
+
+  const primary = entry.analysis?.counts?.[0];
+  const price = formatPrice(entry.analysis?.detectedPrice);
+  const tfs = (entry.analysis?.detectedTimeframes || []).join(" · ");
+  el.chatContextHint.textContent = `Aktiv (${formatDateTime(entry.createdAt)}): ${
+    primary?.wavePhase || "XAGUSD-Analyse"
+  }${price !== "—" ? ` · ${price}` : ""}${tfs ? ` (${tfs})` : ""}`;
+}
+
+function renderChatMessages() {
+  if (state.chatMessages.length === 0) {
+    el.chatMessages.innerHTML = `
+      <div class="chat-empty">
+        Stelle eine Frage zur aktuellen XAGUSD-Analyse (z. B. Einstieg, Stop-Loss, Croc 3.0, Fibo-Zonen) oder tippe auf <strong>🎤 Sprechen</strong>.
+      </div>
+    `;
+    return;
+  }
+
+  el.chatMessages.innerHTML = state.chatMessages
+    .map((msg) => {
+      const isUser = msg.role === "user";
+      const author = isUser ? "Du" : `Co-Pilot${msg.modelUsed ? ` · ${msg.modelUsed}` : ""}`;
+      return `
+        <div class="chat-bubble ${isUser ? "user" : "model"}">
+          <div class="chat-bubble-meta">
+            <span>${escapeHtml(author)}</span>
+            <span>${escapeHtml(formatDateTime(msg.createdAt))}</span>
+          </div>
+          <div class="chat-bubble-content">${formatChatMarkdown(msg.text)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
+}
+
+function updateChatSendState() {
+  el.chatSendBtn.disabled = state.isChatting;
+  el.chatSendSpinner.classList.toggle("hidden", !state.isChatting);
+  el.chatSendLabel.textContent = state.isChatting ? "Denkt…" : "Senden";
+}
+
+async function sendChatMessage(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text || state.isChatting) return;
+
+  if (!isConfigured()) {
+    showToast("Bitte zuerst Worker-URL & App-Token im Setup hinterlegen.", "err");
+    openSettingsModal();
+    return;
+  }
+
+  if (state.isRecording && state.recognition) {
+    state.recognition.stop();
+  }
+
+  const priorTurns = state.chatMessages.slice(-12).map((m) => ({
+    role: m.role,
+    text: m.text,
+  }));
+
+  state.chatMessages.push({
+    role: "user",
+    text,
+    createdAt: new Date().toISOString(),
+  });
+  saveChatMessages();
+  renderChatMessages();
+  el.chatInput.value = "";
+
+  state.isChatting = true;
+  updateChatSendState();
+
+  try {
+    const activeEntry = state.chatIncludeContext ? getActiveContextSourceEntry() : null;
+    const data = await apiFetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: text,
+        history: priorTurns,
+        includeContext: state.chatIncludeContext,
+        activeAnalysis: activeEntry
+          ? {
+              id: activeEntry.id,
+              createdAt: activeEntry.createdAt,
+              source: activeEntry.source,
+              note: activeEntry.note,
+              analysis: activeEntry.analysis,
+            }
+          : null,
+      }),
+    });
+
+    state.chatMessages.push({
+      role: "model",
+      text: data?.reply || "Keine Antwort erhalten.",
+      modelUsed: data?.modelUsed || "",
+      createdAt: data?.timestamp || new Date().toISOString(),
+    });
+    saveChatMessages();
+    renderChatMessages();
+  } catch (err) {
+    console.error("Chat error:", err);
+    showToast(`Chat-Fehler: ${err.message}`, "err");
+  } finally {
+    state.isChatting = false;
+    updateChatSendState();
+  }
+}
+
+function setVoiceUI(recording, statusText = "") {
+  state.isRecording = recording;
+  el.chatMicBtn.classList.toggle("recording", recording);
+  el.chatMicBtn.setAttribute("aria-pressed", String(recording));
+  el.chatMicLabel.textContent = recording ? "Stopp" : "Sprechen";
+  el.chatVoiceStatus.classList.toggle("hidden", !recording);
+  if (statusText) {
+    el.chatVoiceStatusText.textContent = statusText;
+  }
+}
+
+function getSpeechRecognitionCtor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function toggleVoiceInput() {
+  const SpeechRec = getSpeechRecognitionCtor();
+  if (!SpeechRec) {
+    showToast(
+      "Spracheingabe wird in diesem Browser nicht unterstützt – nutze Safari/Chrome oder die System-Diktierfunktion.",
+      "err"
+    );
+    return;
+  }
+
+  if (state.isRecording && state.recognition) {
+    state.recognition.stop();
+    return;
+  }
+
+  const recognition = new SpeechRec();
+  recognition.lang = "de-DE";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+
+  state.recognition = recognition;
+  state.voiceBaseText = el.chatInput.value.trim();
+
+  recognition.onstart = () => {
+    setVoiceUI(true, "Höre zu (Deutsch)… Sprich jetzt deine Frage.");
+  };
+
+  recognition.onresult = (event) => {
+    let finalChunk = "";
+    let interimChunk = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0]?.transcript || "";
+      if (event.results[i].isFinal) {
+        finalChunk += transcript;
+      } else {
+        interimChunk += transcript;
+      }
+    }
+    if (finalChunk) {
+      state.voiceBaseText = [state.voiceBaseText, finalChunk.trim()].filter(Boolean).join(" ");
+    }
+    const combined = [state.voiceBaseText, interimChunk.trim()].filter(Boolean).join(" ");
+    el.chatInput.value = combined;
+  };
+
+  recognition.onerror = (event) => {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      showToast("Mikrofon-Zugriff wurde verweigert – bitte im Browser freigeben.", "err");
+    } else if (event.error === "no-speech") {
+      showToast("Keine Sprache erkannt – bitte erneut versuchen.", "info");
+    } else if (event.error !== "aborted") {
+      showToast(`Spracheingabe-Fehler: ${event.error}`, "err");
+    }
+  };
+
+  recognition.onend = () => {
+    setVoiceUI(false);
+    state.recognition = null;
+    el.chatInput.focus();
+  };
+
+  try {
+    recognition.start();
+  } catch (err) {
+    setVoiceUI(false);
+    showToast(`Spracheingabe konnte nicht gestartet werden: ${err.message}`, "err");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,10 +1545,14 @@ async function registerServiceWorker() {
 
 async function init() {
   loadSettings();
+  loadChatMessages();
   el.useContextCheckbox.checked = state.useContext;
+  el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();
   updateConfigurationUI();
   renderQueue();
+  renderChatMessages();
+  updateChatContextUI();
   await registerServiceWorker();
 
   const params = new URLSearchParams(window.location.search);

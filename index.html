@@ -32,6 +32,9 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" id="jumpChatBtn" class="btn btn-ghost btn-sm" title="Zum XAGUSD KI-Chat springen">
+          💬 <span class="hide-xs">Chat</span>
+        </button>
         <button type="button" id="installPwaBtn" class="btn btn-ghost btn-sm hidden" title="Als App installieren">
           Installieren
         </button>
@@ -168,6 +171,74 @@
           <p class="muted-sm">
             Füge 1 bis 6 XAGUSD-Charts ein (z. B. Daily + 4H + 1H). Der Worker ermittelt per Gemini Vision die Top-3 Elliott-Wellen-Zählungen und berechnet alle Fibonacci-Retracements &amp; -Extensions deterministisch nach.
           </p>
+        </section>
+
+        <!-- Central AI Chat Card (Text + Voice Input) -->
+        <section id="chatSection" class="card chat-card" aria-labelledby="chatHeading">
+          <div class="card-header">
+            <div>
+              <h2 id="chatHeading">XAGUSD KI-Chat (Co-Pilot)</h2>
+              <p class="muted-sm">Stelle Rückfragen zur aktuellen Analyse oder freie Fragen zu Silber, EW &amp; Fibos – per Text oder Sprache</p>
+            </div>
+            <div class="chat-header-actions">
+              <span id="chatContextBadge" class="pill pill-accent">Mit Kontext</span>
+              <button type="button" id="clearChatBtn" class="btn btn-ghost btn-sm" title="Chat-Verlauf zurücksetzen">
+                Leeren
+              </button>
+            </div>
+          </div>
+
+          <!-- Context Toggle -->
+          <div class="chat-context-bar">
+            <label class="checkbox-row chat-checkbox-row" for="chatIncludeContext">
+              <input type="checkbox" id="chatIncludeContext" checked />
+              <span id="chatContextHint" class="muted-sm">Aktive XAGUSD-Analyse &amp; Verlauf werden automatisch mitgesendet.</span>
+            </label>
+          </div>
+
+          <!-- Quick Prompts -->
+          <div id="chatQuickPrompts" class="quick-prompts">
+            <button type="button" class="quick-chip" data-prompt="Erstelle mir auf Basis der aktuellen XAGUSD-Analyse einen konkreten Einstiegs-, Stop-Loss- und CRV-Plan für die Primärzählung.">CRV &amp; Einstiegsplan</button>
+            <button type="button" class="quick-chip" data-prompt="Ab welchem exakten Kurs ist das Primärszenario invalidiert und was wäre dann der nächste wahrscheinliche Zielbereich?">Invalidierungs-Check</button>
+            <button type="button" class="quick-chip" data-prompt="Wie passen 15m und 1h zusammen und was signalisieren die sichtbaren Croc 3.0 Lochstreifen im Zusammenspiel mit den Fibonacci-Leveln?">15m/1h &amp; Croc 3.0</button>
+            <button type="button" class="quick-chip" data-prompt="Was spricht aktuell für Alternative #2 und woran würde ich frühzeitig erkennen, dass sie übernimmt?">Alternative #2 prüfen</button>
+          </div>
+
+          <!-- Chat Messages -->
+          <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+
+          <!-- Voice Status Indicator -->
+          <div id="chatVoiceStatus" class="voice-status hidden" role="status">
+            <span class="voice-dot" aria-hidden="true"></span>
+            <span id="chatVoiceStatusText">Höre zu (Deutsch)… Sprich jetzt deine Frage.</span>
+          </div>
+
+          <!-- Chat Input Form -->
+          <form id="chatForm" class="chat-form">
+            <textarea
+              id="chatInput"
+              class="input chat-textarea"
+              rows="2"
+              maxlength="4000"
+              placeholder="Frage zur aktuellen Analyse oder frei zu Silber / EW / Fibos… (Enter zum Senden, Shift+Enter für Zeilenumbruch)"
+            ></textarea>
+            <div class="chat-composer-actions">
+              <button
+                type="button"
+                id="chatMicBtn"
+                class="btn btn-secondary chat-mic-btn"
+                title="Spracheingabe starten/stoppen (Deutsch)"
+                aria-label="Spracheingabe starten oder stoppen"
+                aria-pressed="false"
+              >
+                🎤 <span id="chatMicLabel" class="hide-xs">Sprechen</span>
+              </button>
+              <button type="submit" id="chatSendBtn" class="btn btn-primary chat-send-btn">
+                <span id="chatSendSpinner" class="spinner hidden" aria-hidden="true"></span>
+                <span id="chatSendLabel">Senden</span>
+              </button>
+            </div>
+          </form>
         </section>
       </div>
 
