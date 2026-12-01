@@ -369,13 +369,32 @@ kbd {
 }
 
 .optional-drawer-body {
-  padding: 4px 12px 12px;
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
 }
 
-.dropzone-compact {
-  padding: 12px 10px;
-  margin-bottom: 10px;
+.screenshot-two-btns {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 560px) {
+  .screenshot-two-btns {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.attached-chart-bar {
+  margin-top: 10px;
+  padding: 6px 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* Banner */
@@ -1226,21 +1245,32 @@ kbd {
 
 .lightbox-body {
   flex: 1 1 auto;
+  min-height: 0;
   padding: 12px;
   background: #060911;
   overflow: auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
 }
 
 .lightbox-img {
-  max-width: 100%;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   border-radius: var(--radius-sm);
   display: block;
-  transform-origin: top center;
-  transition: width 0.12s ease;
+}
+
+.lightbox-body.zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.lightbox-body.zoomed .lightbox-img {
+  height: auto;
+  max-width: none;
+  object-fit: initial;
 }
 
 /* Top-3 Elliott Wave Cards */

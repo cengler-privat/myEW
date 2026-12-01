@@ -206,7 +206,7 @@
           <!-- Optional Screenshot / Croc 3.0 & Note Drawer (collapsed by default) -->
           <details id="optionalIntakeDrawer" class="optional-drawer">
             <summary class="optional-drawer-summary">
-              <span>📸 Optional: Croc-3.0-Screenshot oder Notiz ergänzen</span>
+              <span>📸 Optional: Croc-3.0-Screenshot &amp; Notiz</span>
               <span class="optional-drawer-hint">⌘+V jederzeit möglich</span>
             </summary>
 
@@ -221,32 +221,32 @@
                 />
               </div>
 
-              <div id="dropzone" class="dropzone dropzone-compact" tabindex="0" role="button" aria-label="Optionalen Chart-Screenshot hier ablegen oder klicken">
-                <span class="dropzone-title">TV-Screenshot ablegen oder <kbd>⌘</kbd>+<kbd>V</kbd></span>
+              <!-- Genau 2 klare Screenshot-Aktionen -->
+              <div class="screenshot-two-btns">
+                <button
+                  type="button"
+                  id="pastePureBtn"
+                  class="btn btn-secondary has-tooltip"
+                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und analysiert nur das Bild (ohne Live-OHLC)."
+                >
+                  📋 Letzten Screenshot (Pur)
+                </button>
+                <button
+                  type="button"
+                  id="pasteHybridBtn"
+                  class="btn btn-primary has-tooltip"
+                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und reichert ihn mit exakten XAGUSD Live-Daten an."
+                >
+                  ⚡ Letzten Screenshot + Live-Daten
+                </button>
               </div>
 
-              <div class="intake-actions">
-                <button type="button" id="pickFilesBtn" class="btn btn-secondary btn-sm">
-                  📁 Dateien
+              <!-- Angehängter Chart: direkt hier im skalierbaren Popup anzeigen -->
+              <div id="attachedChartBar" class="attached-chart-bar hidden">
+                <button type="button" id="previewAttachedChartBtn" class="btn btn-ghost btn-sm">
+                  🔍 <span id="attachedChartLabel">Angehängten Chart anzeigen</span>
                 </button>
-                <button type="button" id="cameraBtn" class="btn btn-secondary btn-sm">
-                  📷 Kamera
-                </button>
-                <button type="button" id="pasteBtn" class="btn btn-secondary btn-sm">
-                  📋 Einfügen
-                </button>
-                <button type="button" id="clearQueueBtn" class="btn btn-ghost btn-sm hidden">
-                  Leeren
-                </button>
-              </div>
-
-              <div id="imageQueue" class="image-queue hidden" aria-live="polite"></div>
-
-              <div id="visionOnlyRow" class="analyze-row hidden">
-                <button type="button" id="analyzeBtn" class="btn btn-secondary btn-lg" disabled>
-                  <span id="analyzeBtnSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="analyzeBtnLabel">Nur Chart-Bild(er) analysieren</span>
-                </button>
+                <button type="button" id="clearQueueBtn" class="btn-icon" title="Angehängten Chart entfernen" aria-label="Entfernen">✕</button>
               </div>
             </div>
           </details>

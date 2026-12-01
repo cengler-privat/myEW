@@ -96,13 +96,13 @@ const el = {
 
   fileInput: document.getElementById("fileInput"),
   cameraInput: document.getElementById("cameraInput"),
-  dropzone: document.getElementById("dropzone"),
-  pickFilesBtn: document.getElementById("pickFilesBtn"),
-  cameraBtn: document.getElementById("cameraBtn"),
-  pasteBtn: document.getElementById("pasteBtn"),
+  pastePureBtn: document.getElementById("pastePureBtn"),
+  pasteHybridBtn: document.getElementById("pasteHybridBtn"),
+  attachedChartBar: document.getElementById("attachedChartBar"),
+  previewAttachedChartBtn: document.getElementById("previewAttachedChartBtn"),
+  attachedChartLabel: document.getElementById("attachedChartLabel"),
   clearQueueBtn: document.getElementById("clearQueueBtn"),
   queueCountBadge: document.getElementById("queueCountBadge"),
-  imageQueue: document.getElementById("imageQueue"),
   noteInput: document.getElementById("noteInput"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
   contextTooltipWrap: document.getElementById("contextTooltipWrap"),
@@ -114,10 +114,6 @@ const el = {
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
   liveAnalyzeLabel: document.getElementById("liveAnalyzeLabel"),
   liveErrorBox: document.getElementById("liveErrorBox"),
-  visionOnlyRow: document.getElementById("visionOnlyRow"),
-  analyzeBtn: document.getElementById("analyzeBtn"),
-  analyzeBtnSpinner: document.getElementById("analyzeBtnSpinner"),
-  analyzeBtnLabel: document.getElementById("analyzeBtnLabel"),
 
   resultSection: document.getElementById("resultSection"),
   emptyResultState: document.getElementById("emptyResultState"),
@@ -505,30 +501,25 @@ function renderQueue() {
   const count = state.queue.length;
   el.queueCountBadge.textContent = count === 1 ? "1 Bild" : `${count} Bilder`;
   el.queueCountBadge.className = count > 0 ? "pill pill-accent" : "pill pill-muted hidden";
-  el.clearQueueBtn.classList.toggle("hidden", count === 0);
-  el.imageQueue.classList.toggle("hidden", count === 0);
-  if (count > 0 && el.optionalIntakeDrawer) {
-    el.optionalIntakeDrawer.open = true;
-  }
 
-  el.imageQueue.innerHTML = state.queue
-    .map((item) => {
-      const optionsHtml = LABEL_OPTIONS.map(
-        (opt) => `<option value="${opt}" ${opt === item.label ? "selected" : ""}>${opt}</option>`
-      ).join("");
-      return `
-        <div class="queue-item" data-id="${escapeHtml(item.id)}">
-          <img class="queue-thumb" src="${item.dataUrl}" alt="${escapeHtml(item.label)}" />
-          <button type="button" class="queue-remove" data-remove-id="${escapeHtml(item.id)}" aria-label="Bild entfernen">✕</button>
-          <div class="queue-footer">
-            <select class="queue-label-select" data-label-id="${escapeHtml(item.id)}" aria-label="Zeitebene">
-              ${optionsHtml}
-            </select>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+  // Im Drawer anzeigen, wenn ein Screenshot angehängt ist ODER die aktive Analyse einen Chart enthält
+  const activeEntry = state.history.find((i) => i.id === state.activeEntryId);
+  const activeChart = activeEntry?.images?.find((i) => i.thumbnail);
+
+  if (count > 0) {
+    el.attachedChartBar.classList.remove("hidden");
+    el.clearQueueBtn.classList.remove("hidden");
+    el.attachedChartLabel.textContent =
+      count === 1 ? "Angehängten Chart anzeigen" : `Angehängte Charts anzeigen (${count})`;
+    if (el.optionalIntakeDrawer) el.optionalIntakeDrawer.open = true;
+  } else if (activeChart) {
+    el.attachedChartBar.classList.remove("hidden");
+    el.clearQueueBtn.classList.add("hidden");
+    el.attachedChartLabel.textContent = `Chart der Analyse anzeigen (${activeChart.timeframe || activeChart.label || "Chart"})`;
+  } else {
+    el.attachedChartBar.classList.add("hidden");
+    el.clearQueueBtn.classList.add("hidden");
+  }
 
   updateAnalyzeButtonState();
 }
@@ -625,13 +616,9 @@ function updateAnalyzeButtonState() {
     el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse ${modeCfg.label} (${modeCfg.short})`;
   }
 
-  // Reiner Vision-Fallback (nur sichtbar wenn Screenshots in der Queue liegen)
-  el.visionOnlyRow.classList.toggle("hidden", qLen === 0);
-  el.analyzeBtn.disabled = !configured || qLen === 0 || state.isAnalyzing;
-  el.analyzeBtnSpinner.classList.toggle("hidden", !state.isAnalyzing);
-  el.analyzeBtnLabel.textContent = state.isAnalyzing
-    ? "Analysiere Chart-Bild(er)…"
-    : `Nur ${qLen === 1 ? "Chart-Bild" : `${qLen} Chart-Bilder`} analysieren (ohne Live-OHLC)`;
+  // Die 2 Screenshot-Buttons im Drawer aktivieren/deaktivieren
+  el.pastePureBtn.disabled = !configured || state.isAnalyzing;
+  el.pasteHybridBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,6 +1036,7 @@ function renderActiveEntry() {
   renderLiveMetrics(entry);
   renderSnapshots(entry);
   renderIndicatorSignals(a.indicatorSignals);
+  renderQueue();
   updateEwChartOverlays();
 
   el.countsContainer.innerHTML = (a.counts || [])
@@ -1256,13 +1244,17 @@ function renderIndicatorSignals(signals) {
 
 function applyLightboxZoom(nextZoom) {
   state.lightboxZoom = Math.min(300, Math.max(50, Math.round(nextZoom)));
-  el.lightboxZoomLabel.textContent = `${state.lightboxZoom}%`;
+  const body = el.lightboxDialog.querySelector(".lightbox-body");
+  el.lightboxZoomLabel.textContent = state.lightboxZoom === 100 ? "Fit" : `${state.lightboxZoom}%`;
+
   if (state.lightboxZoom === 100) {
+    if (body) body.classList.remove("zoomed");
     el.lightboxImg.style.width = "";
-    el.lightboxImg.style.maxWidth = "100%";
+    el.lightboxImg.style.height = "";
   } else {
-    el.lightboxImg.style.maxWidth = "none";
+    if (body) body.classList.add("zoomed");
     el.lightboxImg.style.width = `${state.lightboxZoom}%`;
+    el.lightboxImg.style.height = "auto";
   }
 }
 
@@ -1379,11 +1371,41 @@ async function testConnection() {
 // Event Listeners
 // ---------------------------------------------------------------------------
 
-function wireEventListeners() {
-  // File & Camera inputs
-  el.pickFilesBtn.addEventListener("click", () => el.fileInput.click());
-  el.cameraBtn.addEventListener("click", () => el.cameraInput.click());
+async function loadLatestClipboardScreenshot() {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+    if (state.queue.length > 0) return true;
+    showToast("Bitte Screenshot erst per ⌘+V / Strg+V einfügen.", "info");
+    return false;
+  }
+  try {
+    const clipItems = await navigator.clipboard.read();
+    const files = [];
+    for (const item of clipItems) {
+      const imgType = item.types.find((t) => t.startsWith("image/"));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        files.push(new File([blob], `clipboard-${files.length + 1}.png`, { type: imgType }));
+        break;
+      }
+    }
+    if (files.length === 0) {
+      if (state.queue.length > 0) return true;
+      showToast("Kein Screenshot in der Zwischenablage gefunden.", "err");
+      return false;
+    }
+    // Immer den neuesten Screenshot als aktiven Anhang setzen
+    state.queue = [];
+    await addFilesToQueue(files, "pwa");
+    return state.queue.length > 0;
+  } catch {
+    if (state.queue.length > 0) return true;
+    showToast("Zwischenablage blockiert – bitte erst ⌘+V drücken, dann erneut klicken.", "info");
+    return false;
+  }
+}
 
+function wireEventListeners() {
+  // Hidden file inputs (z. B. für Share-Target / Fallback)
   el.fileInput.addEventListener("change", async (e) => {
     if (e.target.files?.length) {
       await addFilesToQueue(e.target.files, "pwa");
@@ -1398,36 +1420,6 @@ function wireEventListeners() {
     }
   });
 
-  // Dropzone
-  el.dropzone.addEventListener("click", () => el.fileInput.click());
-  el.dropzone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      el.fileInput.click();
-    }
-  });
-
-  ["dragenter", "dragover"].forEach((evt) => {
-    el.dropzone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      el.dropzone.classList.add("drag-over");
-    });
-  });
-
-  ["dragleave", "drop"].forEach((evt) => {
-    el.dropzone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      el.dropzone.classList.remove("drag-over");
-    });
-  });
-
-  el.dropzone.addEventListener("drop", async (e) => {
-    const files = e.dataTransfer?.files;
-    if (files?.length) {
-      await addFilesToQueue(files, "pwa");
-    }
-  });
-
   // Global Clipboard Paste (Strg/Cmd+V)
   window.addEventListener("paste", async (e) => {
     const items = Array.from(e.clipboardData?.items || []);
@@ -1438,56 +1430,39 @@ function wireEventListeners() {
 
     if (imageFiles.length > 0) {
       e.preventDefault();
+      state.queue = [];
       await addFilesToQueue(imageFiles, "pwa");
     }
   });
 
-  // Clipboard Button (für Mobile / Safari / Chrome)
-  el.pasteBtn.addEventListener("click", async () => {
-    if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
-      showToast("Nutze Strg+V / Cmd+V zum Einfügen aus der Zwischenablage.", "info");
+  // 2 klare Screenshot-Buttons: Pur vs. mit Live-Daten anreichern
+  el.pastePureBtn.addEventListener("click", async () => {
+    const ok = await loadLatestClipboardScreenshot();
+    if (ok) await runAnalysis();
+  });
+
+  el.pasteHybridBtn.addEventListener("click", async () => {
+    const ok = await loadLatestClipboardScreenshot();
+    if (ok) await runLiveAnalysis();
+  });
+
+  // Angehängten Chart direkt im skalierbaren Popup öffnen
+  el.previewAttachedChartBtn.addEventListener("click", () => {
+    if (state.queue.length > 0) {
+      const latest = state.queue[state.queue.length - 1];
+      openLightbox(latest.dataUrl, latest.title || latest.label || "Angehängter Chart");
       return;
     }
-    try {
-      const clipItems = await navigator.clipboard.read();
-      const files = [];
-      for (const item of clipItems) {
-        const imgType = item.types.find((t) => t.startsWith("image/"));
-        if (imgType) {
-          const blob = await item.getType(imgType);
-          files.push(new File([blob], `clipboard-${files.length + 1}.png`, { type: imgType }));
-        }
-      }
-      if (files.length === 0) {
-        showToast("Kein Bild in der Zwischenablage gefunden.", "err");
-        return;
-      }
-      await addFilesToQueue(files, "pwa");
-    } catch {
-      showToast("Zwischenablage-Zugriff blockiert – nutze Strg+V / Cmd+V.", "info");
+    const activeEntry = state.history.find((i) => i.id === state.activeEntryId);
+    const activeChart = activeEntry?.images?.find((i) => i.thumbnail);
+    if (activeChart) {
+      openLightbox(activeChart.thumbnail, activeChart.title || activeChart.timeframe || "Chart");
     }
   });
 
-  // Queue Actions (delegated)
   el.clearQueueBtn.addEventListener("click", () => {
     state.queue = [];
     renderQueue();
-  });
-
-  el.imageQueue.addEventListener("click", (e) => {
-    const removeBtn = e.target.closest("[data-remove-id]");
-    if (!removeBtn) return;
-    const id = removeBtn.getAttribute("data-remove-id");
-    state.queue = state.queue.filter((i) => i.id !== id);
-    renderQueue();
-  });
-
-  el.imageQueue.addEventListener("change", (e) => {
-    const select = e.target.closest("[data-label-id]");
-    if (!select) return;
-    const id = select.getAttribute("data-label-id");
-    const target = state.queue.find((i) => i.id === id);
-    if (target) target.label = select.value;
   });
 
   // Context Checkbox
@@ -1519,7 +1494,6 @@ function wireEventListeners() {
   });
 
   el.liveAnalyzeBtn.addEventListener("click", runLiveAnalysis);
-  el.analyzeBtn.addEventListener("click", runAnalysis);
   el.syncBtn.addEventListener("click", () => syncHistory());
 
   // History List (delegated)
