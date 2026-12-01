@@ -249,6 +249,7 @@
             <div class="result-price-box" id="resultPriceBox">
               <span class="price-label">XAGUSD</span>
               <strong id="resultPrice">—</strong>
+              <span id="resultPriceTime" class="price-time"></span>
             </div>
           </div>
 
@@ -426,12 +427,18 @@
     </div>
   </div>
 
-  <!-- Lightbox Modal für Chart-Vorschauen -->
+  <!-- Lightbox Modal für skalierbare Chart-Vorschau -->
   <div id="lightboxModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
-    <div class="modal lightbox-modal">
+    <div class="modal lightbox-modal" id="lightboxDialog">
       <div class="modal-header">
         <h2 id="lightboxTitle">Chart-Vorschau</h2>
-        <button type="button" id="closeLightboxBtn" class="btn-icon" aria-label="Schließen">✕</button>
+        <div class="lightbox-controls">
+          <button type="button" id="lightboxZoomOutBtn" class="btn btn-ghost btn-sm" title="Verkleinern">−</button>
+          <span id="lightboxZoomLabel" class="lightbox-zoom-label">100%</span>
+          <button type="button" id="lightboxZoomInBtn" class="btn btn-ghost btn-sm" title="Vergrößern">+</button>
+          <button type="button" id="lightboxZoomResetBtn" class="btn btn-ghost btn-sm" title="Zurücksetzen">Fit</button>
+          <button type="button" id="closeLightboxBtn" class="btn-icon" aria-label="Schließen">✕</button>
+        </div>
       </div>
       <div class="lightbox-body">
         <img id="lightboxImg" class="lightbox-img" src="" alt="Chart-Vorschau" />

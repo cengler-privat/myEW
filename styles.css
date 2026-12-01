@@ -1089,6 +1089,15 @@ kbd {
   font-family: var(--font-mono);
   font-size: 1.25rem;
   color: var(--silver);
+  display: block;
+}
+
+.price-time {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 2px;
 }
 
 .summary-box {
@@ -1101,7 +1110,7 @@ kbd {
   margin-bottom: 14px;
 }
 
-/* Synchronisierte Chart-Vorschauen (Dual-Chart 15m & 1h) */
+/* Synchronisierte Chart-Buttons (Popup statt unscharfer Inline-Vorschau) */
 .snapshots-section {
   margin-bottom: 14px;
 }
@@ -1115,63 +1124,36 @@ kbd {
   margin-bottom: 8px;
 }
 
-.snapshots-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.snapshot-card {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+.snapshots-chips {
   display: flex;
-  flex-direction: column;
-  transition: border-color 0.15s ease;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.snapshot-card.clickable {
-  cursor: pointer;
-}
-
-.snapshot-card.clickable:hover {
-  border-color: var(--accent);
-}
-
-.snapshot-thumb {
-  width: 100%;
-  height: 120px;
-  object-fit: cover;
-  object-position: top center;
-  display: block;
-  background: #060911;
-}
-
-.snapshot-placeholder {
-  height: 64px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.08), rgba(15, 23, 42, 0.9));
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 0.95rem;
-}
-
-.snapshot-meta {
-  padding: 7px 9px;
-  display: flex;
+.snapshot-chip-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.snapshot-title {
-  font-size: 0.77rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.snapshot-chip-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.snapshot-chip-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* Croc 3.0 Lochstreifen & Multi-Timeframe Indikator-Signale */
@@ -1215,23 +1197,50 @@ kbd {
   margin-bottom: 2px;
 }
 
-/* Lightbox Modal */
+/* Lightbox Modal (skalierbar + Zoom) */
 .lightbox-modal {
-  max-width: 760px;
+  max-width: 92vw;
+  width: 820px;
+  min-width: 300px;
+  min-height: 260px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  resize: both;
+  overflow: hidden;
+}
+
+.lightbox-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lightbox-zoom-label {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  min-width: 42px;
+  text-align: center;
 }
 
 .lightbox-body {
+  flex: 1 1 auto;
   padding: 12px;
   background: #060911;
-  display: grid;
-  place-items: center;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
 }
 
 .lightbox-img {
   max-width: 100%;
-  max-height: 75vh;
+  height: auto;
   border-radius: var(--radius-sm);
   display: block;
+  transform-origin: top center;
+  transition: width 0.12s ease;
 }
 
 /* Top-3 Elliott Wave Cards */
@@ -1754,6 +1763,15 @@ kbd {
 .history-time {
   font-size: 0.76rem;
   color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.history-age {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .history-phase {

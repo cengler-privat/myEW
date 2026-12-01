@@ -125,8 +125,8 @@ compress_chart() {
     sips -s format jpeg -s formatOptions 82 "$src" --out "$dst" >/dev/null
   fi
 
-  # Kompakte Vorschau (280px Breite) für die synchronisierte PWA-Ansicht
-  sips -s format jpeg -s formatOptions 58 --resampleWidth 280 "$dst" --out "$thumb" >/dev/null
+  # Scharfe Vorschau (720px Breite) für das skalierbare PWA-Popup
+  sips -s format jpeg -s formatOptions 72 --resampleWidth 720 "$dst" --out "$thumb" >/dev/null
 }
 
 compress_chart "$RAW_15M" "$JPG_15M" "$THUMB_15M"

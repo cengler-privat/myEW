@@ -45,8 +45,10 @@ const state = {
   ewPriceLines: [],
   ewResizeObserver: null,
   ewLivePrice: null,
+  ewLiveTimestamp: null,
   ewLastOhlc: null,
   ewRefreshTimerId: null,
+  lightboxZoom: 100,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
   isRecording: false,
@@ -121,6 +123,7 @@ const el = {
   resultTitle: document.getElementById("resultTitle"),
   resultMeta: document.getElementById("resultMeta"),
   resultPrice: document.getElementById("resultPrice"),
+  resultPriceTime: document.getElementById("resultPriceTime"),
   resultSummary: document.getElementById("resultSummary"),
   resultLiveMetrics: document.getElementById("resultLiveMetrics"),
   resultSnapshots: document.getElementById("resultSnapshots"),
@@ -141,8 +144,13 @@ const el = {
   testConnectionStatus: document.getElementById("testConnectionStatus"),
 
   lightboxModal: document.getElementById("lightboxModal"),
+  lightboxDialog: document.getElementById("lightboxDialog"),
   lightboxTitle: document.getElementById("lightboxTitle"),
   lightboxImg: document.getElementById("lightboxImg"),
+  lightboxZoomOutBtn: document.getElementById("lightboxZoomOutBtn"),
+  lightboxZoomLabel: document.getElementById("lightboxZoomLabel"),
+  lightboxZoomInBtn: document.getElementById("lightboxZoomInBtn"),
+  lightboxZoomResetBtn: document.getElementById("lightboxZoomResetBtn"),
   closeLightboxBtn: document.getElementById("closeLightboxBtn"),
 
   chatSection: document.getElementById("chatSection"),
@@ -203,6 +211,34 @@ function formatDateTime(isoString) {
   } catch {
     return isoString;
   }
+}
+
+function formatTimeHms(isoOrDate) {
+  if (!isoOrDate) return "";
+  try {
+    const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+    if (Number.isNaN(d.getTime())) return "";
+    return new Intl.DateTimeFormat("de-DE", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(d);
+  } catch {
+    return "";
+  }
+}
+
+function formatRelativeAge(isoString) {
+  if (!isoString) return "";
+  const ts = Date.parse(isoString);
+  if (!Number.isFinite(ts)) return "";
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return "gerade eben";
+  if (diffMin < 60) return `vor ${diffMin} Min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `vor ${diffH} h`;
+  const diffD = Math.floor(diffH / 24);
+  return diffD === 1 ? "vor 1 Tag" : `vor ${diffD} Tagen`;
 }
 
 function biasLabel(bias) {
@@ -390,14 +426,14 @@ async function compressImageBlob(blob) {
   const dataUrl = canvas.toDataURL(mimeType, JPEG_QUALITY);
   const base64 = dataUrl.split(",")[1];
 
-  // Kompakte Vorschau (max. 280px Breite) für KV-Sync
-  const thumbScale = width > 280 ? 280 / width : 1;
+  // Scharfe Vorschau (max. 720px Breite) für das skalierbare Lightbox-Popup
+  const thumbScale = width > 720 ? 720 / width : 1;
   const thumbCanvas = document.createElement("canvas");
   thumbCanvas.width = Math.max(1, Math.round(width * thumbScale));
   thumbCanvas.height = Math.max(1, Math.round(height * thumbScale));
   const tctx = thumbCanvas.getContext("2d");
   tctx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
-  const thumbnail = thumbCanvas.toDataURL("image/jpeg", 0.58);
+  const thumbnail = thumbCanvas.toDataURL("image/jpeg", 0.72);
 
   return { dataUrl, base64, mimeType, thumbnail };
 }
@@ -991,6 +1027,7 @@ function renderActiveEntry() {
     entry.modelUsed || "Gemini"
   }${entry.note ? ` · Notiz: „${entry.note}“` : ""}`;
   el.resultPrice.textContent = formatPrice(a.detectedPrice);
+  el.resultPriceTime.textContent = formatTimeHms(entry.createdAt);
   el.resultSummary.textContent = a.summary || "Keine Zusammenfassung vorhanden.";
   el.resultContextUpdate.textContent = a.contextUpdate || a.summary || "—";
 
@@ -1133,32 +1170,28 @@ function renderSnapshots(entry) {
     return;
   }
 
-  const cardsHtml = images
+  const chipsHtml = images
     .map((img, idx) => {
       const tf = img.timeframe || img.label || `Chart ${idx + 1}`;
       const title = img.title || img.label || tf;
       const hasThumb = typeof img.thumbnail === "string" && img.thumbnail.startsWith("data:image/");
       return `
-        <div class="snapshot-card ${hasThumb ? "clickable" : ""}" ${
-          hasThumb ? `data-snapshot-idx="${idx}" role="button" tabindex="0"` : ""
-        }>
-          ${
-            hasThumb
-              ? `<img class="snapshot-thumb" src="${img.thumbnail}" alt="${escapeHtml(title)}" loading="lazy" />`
-              : `<div class="snapshot-placeholder">${escapeHtml(tf)}</div>`
-          }
-          <div class="snapshot-meta">
-            <span class="pill pill-accent">${escapeHtml(tf)}</span>
-            <span class="snapshot-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-          </div>
-        </div>
+        <button
+          type="button"
+          class="snapshot-chip-btn"
+          ${hasThumb ? `data-snapshot-idx="${idx}"` : "disabled"}
+          title="${escapeHtml(hasThumb ? `${title} im skalierbaren Popup öffnen` : `${title} (kein Bild gespeichert)`)}"
+        >
+          <span class="pill pill-accent">${escapeHtml(tf)}</span>
+          <span>${hasThumb ? "🔍 Chart öffnen" : escapeHtml(title)}</span>
+        </button>
       `;
     })
     .join("");
 
   el.resultSnapshots.innerHTML = `
-    <div class="snapshots-heading">Übergebene Chart-Vorschauen (${images.length})</div>
-    <div class="snapshots-grid">${cardsHtml}</div>
+    <div class="snapshots-heading">Angehängte Charts (${images.length})</div>
+    <div class="snapshots-chips">${chipsHtml}</div>
   `;
   el.resultSnapshots.classList.remove("hidden");
 }
@@ -1206,9 +1239,22 @@ function renderIndicatorSignals(signals) {
   el.resultIndicators.classList.remove("hidden");
 }
 
+function applyLightboxZoom(nextZoom) {
+  state.lightboxZoom = Math.min(300, Math.max(50, Math.round(nextZoom)));
+  el.lightboxZoomLabel.textContent = `${state.lightboxZoom}%`;
+  if (state.lightboxZoom === 100) {
+    el.lightboxImg.style.width = "";
+    el.lightboxImg.style.maxWidth = "100%";
+  } else {
+    el.lightboxImg.style.maxWidth = "none";
+    el.lightboxImg.style.width = `${state.lightboxZoom}%`;
+  }
+}
+
 function openLightbox(src, title) {
   el.lightboxImg.src = src;
   el.lightboxTitle.textContent = title || "Chart-Vorschau";
+  applyLightboxZoom(100);
   el.lightboxModal.classList.remove("hidden");
 }
 
@@ -1230,6 +1276,7 @@ function renderHistory() {
       const a = entry.analysis || {};
       const primary = a.counts?.[0];
       const isActive = entry.id === state.activeEntryId;
+      const age = formatRelativeAge(entry.createdAt);
       const tfs =
         Array.isArray(entry.images) && entry.images.length > 0
           ? entry.images.map((i) => i.timeframe || i.label).filter(Boolean)
@@ -1240,9 +1287,12 @@ function renderHistory() {
       return `
         <div class="history-item ${isActive ? "active" : ""}" data-entry-id="${escapeHtml(entry.id)}" role="button" tabindex="0">
           <div class="history-item-top">
-            <span class="history-time">${escapeHtml(formatDateTime(entry.createdAt))} · ${escapeHtml(
+            <span class="history-time">
+              <span class="history-age">${escapeHtml(age)}</span>
+              <span>· ${escapeHtml(formatDateTime(entry.createdAt))} · ${escapeHtml(
         sourceLabel(entry.source)
       )}</span>
+            </span>
             <button type="button" class="btn-icon" data-delete-id="${escapeHtml(
               entry.id
             )}" title="Eintrag löschen" aria-label="Eintrag löschen">✕</button>
@@ -1494,6 +1544,9 @@ function wireEventListeners() {
   });
 
   el.closeLightboxBtn.addEventListener("click", closeLightbox);
+  el.lightboxZoomInBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom + 25));
+  el.lightboxZoomOutBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom - 25));
+  el.lightboxZoomResetBtn.addEventListener("click", () => applyLightboxZoom(100));
   el.lightboxModal.addEventListener("click", (e) => {
     if (e.target === el.lightboxModal) closeLightbox();
   });
@@ -1841,6 +1894,7 @@ async function loadEwChartData(fitContent = false) {
 
     state.ewLastOhlc = data;
     state.ewLivePrice = data.livePrice ?? data.bars[data.bars.length - 1].close;
+    state.ewLiveTimestamp = new Date();
     state.ewCandleSeries.setData(data.bars);
     applyEwEmaSeries();
     if (fitContent) {
@@ -1875,11 +1929,13 @@ function updateEwChartOverlays() {
   const count = counts.find((c) => c.rank === state.ewScenarioRank) || counts[0] || null;
   const LWC = window.LightweightCharts;
 
+  const timeTag = state.ewLiveTimestamp ? ` (${formatTimeHms(state.ewLiveTimestamp)})` : "";
+
   if (!count) {
     el.ewLiveDistance.className = "ew-live-distance muted-sm";
     el.ewLiveDistance.textContent = state.ewLivePrice
-      ? `XAGUSD Spot: ${formatPrice(state.ewLivePrice)} · Starte eine Analyse für EW-Linien`
-      : "Starte eine Analyse für EW-Linien im Chart.";
+      ? `XAGUSD: ${formatPrice(state.ewLivePrice)}${timeTag}`
+      : "Starte eine Analyse für EW-Linien.";
     return;
   }
 
@@ -1908,8 +1964,8 @@ function updateEwChartOverlays() {
 
       el.ewLiveDistance.className = `ew-live-distance ${breached ? "breached" : "safe"}`;
       el.ewLiveDistance.textContent = breached
-        ? `⚠ Inv #${count.rank} (${formatPrice(invPrice)}) gerissen! Live: ${formatPrice(live)}`
-        : `Live: ${formatPrice(live)} · Abstand Inv #${count.rank}: ${diff >= 0 ? "+" : ""}${diff.toFixed(
+        ? `⚠ Inv #${count.rank} (${formatPrice(invPrice)}) gerissen! Live: ${formatPrice(live)}${timeTag}`
+        : `Live: ${formatPrice(live)}${timeTag} · Inv #${count.rank}: ${diff >= 0 ? "+" : ""}${diff.toFixed(
             3
           )} $ (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
     } else {
@@ -1919,7 +1975,7 @@ function updateEwChartOverlays() {
   } else {
     el.ewLiveDistance.className = "ew-live-distance muted-sm";
     el.ewLiveDistance.textContent = state.ewLivePrice
-      ? `Live: ${formatPrice(state.ewLivePrice)} · Szenario #${count.rank}`
+      ? `Live: ${formatPrice(state.ewLivePrice)}${timeTag} · Szenario #${count.rank}`
       : `Szenario #${count.rank}`;
   }
 
@@ -2134,14 +2190,12 @@ function updateChatContextUI() {
 
 function renderChatMessages() {
   if (state.chatMessages.length === 0) {
-    el.chatMessages.innerHTML = `
-      <div class="chat-empty">
-        Stelle eine Frage zur aktuellen XAGUSD-Analyse (z. B. Einstieg, Stop-Loss, Croc 3.0, Fibo-Zonen) oder tippe auf <strong>🎤 Sprechen</strong>.
-      </div>
-    `;
+    el.chatMessages.innerHTML = "";
+    el.chatMessages.classList.add("hidden");
     return;
   }
 
+  el.chatMessages.classList.remove("hidden");
   el.chatMessages.innerHTML = state.chatMessages
     .map((msg) => {
       const isUser = msg.role === "user";
@@ -2366,6 +2420,13 @@ async function init() {
   if (isConfigured()) {
     await syncHistory(targetEntryId);
   }
+
+  // Relative Altersangaben im Verlauf minütlich frisch halten
+  setInterval(() => {
+    if (!document.hidden && state.history.length > 0) {
+      renderHistory();
+    }
+  }, 60_000);
 }
 
 init();
