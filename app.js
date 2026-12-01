@@ -936,7 +936,9 @@ function renderLiveMetrics(entry) {
     .join("");
 
   el.resultLiveMetrics.innerHTML = `
-    <div class="snapshots-heading">Exakte Live-Marktdaten &amp; Indikatoren (Twelve Data)</div>
+    <div class="snapshots-heading">Exakte Live-Marktdaten &amp; Indikatoren (${escapeHtml(
+      entry.dataProvider || "Live OHLC"
+    )})</div>
     <div class="live-metrics-grid">${cardsHtml}</div>
   `;
   el.resultLiveMetrics.classList.remove("hidden");
