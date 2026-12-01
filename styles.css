@@ -352,6 +352,67 @@ kbd {
   display: block;
 }
 
+.ew-chart-frame {
+  width: 100%;
+  height: 600px;
+  min-height: 320px;
+  position: relative;
+  background: #090d16;
+}
+
+.ew-overlay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  background: rgba(11, 18, 32, 0.8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ew-overlay-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ew-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ew-toggle-label input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.ew-live-distance {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.ew-live-distance.breached {
+  color: var(--bear);
+}
+
+.ew-live-distance.safe {
+  color: var(--bull);
+}
+
 .tv-widget-frame > .tradingview-widget-container__widget,
 .tv-widget-frame > div {
   position: absolute !important;

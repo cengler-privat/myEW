@@ -1119,15 +1119,17 @@ export function computeIndicatorsForSeries(bars) {
 
 async function fetchBiquoteSeries(interval, limit = 90) {
   const normInterval = normalizeLiveTfLabel(interval);
+  const safeLimit = Math.min(250, Math.max(30, Math.round(Number(limit) || 90)));
+  const cacheKey = `${normInterval}:${safeLimit}`;
   const now = Date.now();
-  const cached = memoryOhlcCache.get(normInterval);
+  const cached = memoryOhlcCache.get(cacheKey);
   if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS) {
     return cached.bars;
   }
 
   const url = `https://biquote.io/api/XAGUSD/ohlc?interval=${encodeURIComponent(
     normInterval
-  )}&limit=${limit}`;
+  )}&limit=${safeLimit}`;
 
   const res = await fetchWithTimeout(
     url,
@@ -1157,30 +1159,43 @@ async function fetchBiquoteSeries(interval, limit = 90) {
     throw new Error(`Keine OHLC-Daten von Biquote für XAGUSD (${normInterval}) erhalten.`);
   }
 
-  // Biquote liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste)
+  // Biquote liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste) & deduplizieren
+  const seenTimes = new Set();
   const bars = data.bars
-    .map((v) => ({
-      datetime: String(v.openTime || "").replace("T", " ").replace("Z", ""),
-      open: Number(v.open),
-      high: Number(v.high),
-      low: Number(v.low),
-      close: Number(v.close),
-    }))
+    .map((v) => {
+      const iso = String(v.openTime || "");
+      const ms = Date.parse(iso);
+      const time = Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+      return {
+        time,
+        datetime: iso.replace("T", " ").replace("Z", ""),
+        open: Number(v.open),
+        high: Number(v.high),
+        low: Number(v.low),
+        close: Number(v.close),
+      };
+    })
     .filter(
       (b) =>
+        b.time !== null &&
         Number.isFinite(b.open) &&
         Number.isFinite(b.high) &&
         Number.isFinite(b.low) &&
         Number.isFinite(b.close) &&
         b.close > 0
     )
-    .reverse();
+    .reverse()
+    .filter((b) => {
+      if (seenTimes.has(b.time)) return false;
+      seenTimes.add(b.time);
+      return true;
+    });
 
   if (bars.length < 20) {
     throw new Error(`Zu wenige gültige XAGUSD-Kerzen für ${normInterval} (${bars.length}).`);
   }
 
-  memoryOhlcCache.set(normInterval, { fetchedAt: now, bars });
+  memoryOhlcCache.set(cacheKey, { fetchedAt: now, bars });
   return bars;
 }
 
@@ -1424,6 +1439,64 @@ async function handleAnalyzeLive(request, env) {
   }
 }
 
+async function handleGetOhlc(request, env) {
+  const url = new URL(request.url);
+  const rawInterval = url.searchParams.get("interval") || "1h";
+  const intervalMap = { "1": "1m", "15": "15m", "60": "1h", "240": "4h", D: "1d" };
+  const mapped = intervalMap[rawInterval] || normalizeLiveTfLabel(rawInterval);
+  const allowed = new Set(["1m", "5m", "15m", "30m", "1h", "4h", "1d"]);
+  const interval = allowed.has(mapped) ? mapped : "1h";
+  const limit = Math.min(250, Math.max(40, Number(url.searchParams.get("limit")) || 180));
+
+  try {
+    const bars = await fetchBiquoteSeries(interval, limit);
+    const closes = bars.map((b) => b.close);
+    const ema20Arr = calcEmaSeries(closes, 20);
+    const ema50Arr = calcEmaSeries(closes, 50);
+
+    const ema20 = [];
+    const ema50 = [];
+    for (let i = 0; i < bars.length; i++) {
+      if (ema20Arr[i] !== null && ema20Arr[i] !== undefined) {
+        ema20.push({ time: bars[i].time, value: roundSilver(ema20Arr[i]) });
+      }
+      if (ema50Arr[i] !== null && ema50Arr[i] !== undefined) {
+        ema50.push({ time: bars[i].time, value: roundSilver(ema50Arr[i]) });
+      }
+    }
+
+    const last = bars[bars.length - 1];
+    return jsonResponse(
+      {
+        ok: true,
+        symbol: "XAGUSD",
+        provider: "Biquote (XAGUSD Spot)",
+        interval,
+        livePrice: roundSilver(last.close),
+        bars: bars.map((b) => ({
+          time: b.time,
+          open: roundSilver(b.open),
+          high: roundSilver(b.high),
+          low: roundSilver(b.low),
+          close: roundSilver(b.close),
+        })),
+        ema20,
+        ema50,
+      },
+      200,
+      request,
+      env
+    );
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "OHLC-Daten konnten nicht geladen werden." },
+      502,
+      request,
+      env
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Worker Entrypoint
 // ---------------------------------------------------------------------------
@@ -1476,6 +1549,10 @@ export default {
 
     if (request.method === "GET" && pathname === "/history") {
       return handleGetHistory(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/ohlc") {
+      return handleGetOhlc(request, env);
     }
 
     const deleteMatch = pathname.match(/^\/history\/([^/]+)$/);

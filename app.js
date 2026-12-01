@@ -28,6 +28,19 @@ const state = {
   tvInterval: "60",
   tvHeight: 600,
   tvCollapsed: false,
+  chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
+  ewScenarioRank: 1,
+  ewShowFibos: true,
+  ewShowEma: true,
+  ewChart: null,
+  ewCandleSeries: null,
+  ewEma20Series: null,
+  ewEma50Series: null,
+  ewPriceLines: [],
+  ewResizeObserver: null,
+  ewLivePrice: null,
+  ewLastOhlc: null,
+  ewRefreshTimerId: null,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
   isRecording: false,
@@ -57,11 +70,18 @@ const el = {
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
 
+  chartModeGroup: document.getElementById("chartModeGroup"),
   tvSymbolSelect: document.getElementById("tvSymbolSelect"),
   tvTimeframeGroup: document.getElementById("tvTimeframeGroup"),
   tvSizeGroup: document.getElementById("tvSizeGroup"),
   toggleLiveChartBtn: document.getElementById("toggleLiveChartBtn"),
+  ewOverlayBar: document.getElementById("ewOverlayBar"),
+  ewScenarioGroup: document.getElementById("ewScenarioGroup"),
+  ewShowFibos: document.getElementById("ewShowFibos"),
+  ewShowEma: document.getElementById("ewShowEma"),
+  ewLiveDistance: document.getElementById("ewLiveDistance"),
   tvWidgetWrap: document.getElementById("tvWidgetWrap"),
+  ewChartContainer: document.getElementById("ewChartContainer"),
   tvWidgetContainer: document.getElementById("tvWidgetContainer"),
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
@@ -237,6 +257,15 @@ function loadSettings() {
     if (typeof parsed.tvCollapsed === "boolean") {
       state.tvCollapsed = parsed.tvCollapsed;
     }
+    if (parsed.chartMode === "ew" || parsed.chartMode === "tv") {
+      state.chartMode = parsed.chartMode;
+    }
+    if (typeof parsed.ewShowFibos === "boolean") {
+      state.ewShowFibos = parsed.ewShowFibos;
+    }
+    if (typeof parsed.ewShowEma === "boolean") {
+      state.ewShowEma = parsed.ewShowEma;
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -253,6 +282,9 @@ function saveSettings() {
       tvInterval: state.tvInterval,
       tvHeight: state.tvHeight,
       tvCollapsed: state.tvCollapsed,
+      chartMode: state.chartMode,
+      ewShowFibos: state.ewShowFibos,
+      ewShowEma: state.ewShowEma,
     })
   );
 }
@@ -911,6 +943,7 @@ function renderActiveEntry() {
   renderLiveMetrics(entry);
   renderSnapshots(entry);
   renderIndicatorSignals(a.indicatorSignals);
+  updateEwChartOverlays();
 
   el.countsContainer.innerHTML = (a.counts || [])
     .map((count) => {
@@ -1427,6 +1460,9 @@ function wireEventListeners() {
     showToast("Einstellungen gespeichert.", "ok");
     if (isConfigured()) {
       await syncHistory();
+      if (state.chartMode === "ew" && !state.tvCollapsed) {
+        loadEwChartData(true);
+      }
     }
   });
 
@@ -1489,7 +1525,36 @@ function wireEventListeners() {
 
   el.chatMicBtn.addEventListener("click", toggleVoiceInput);
 
-  // Live TradingView Widget Controls
+  // Live Chart Mode & Controls (EW-Chart vs. TradingView)
+  el.chartModeGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chart-mode]");
+    if (!btn) return;
+    const mode = btn.getAttribute("data-chart-mode");
+    if (mode !== "ew" && mode !== "tv") return;
+    state.chartMode = mode;
+    saveSettings();
+    renderTradingViewWidget();
+  });
+
+  el.ewScenarioGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ew-rank]");
+    if (!btn) return;
+    state.ewScenarioRank = Number(btn.getAttribute("data-ew-rank")) || 1;
+    updateEwChartOverlays();
+  });
+
+  el.ewShowFibos.addEventListener("change", () => {
+    state.ewShowFibos = el.ewShowFibos.checked;
+    saveSettings();
+    updateEwChartOverlays();
+  });
+
+  el.ewShowEma.addEventListener("change", () => {
+    state.ewShowEma = el.ewShowEma.checked;
+    saveSettings();
+    applyEwEmaSeries();
+  });
+
   el.tvSymbolSelect.addEventListener("change", () => {
     state.tvSymbol = el.tvSymbolSelect.value;
     saveSettings();
@@ -1556,15 +1621,23 @@ function wireEventListeners() {
 }
 
 // ---------------------------------------------------------------------------
-// Live TradingView Widget (XAGUSD)
+// Live Chart: EW-Overlay-Chart (Lightweight Charts) & TradingView Embed
 // ---------------------------------------------------------------------------
 
 function applyTvHeight() {
   el.tvWidgetContainer.style.height = `${state.tvHeight}px`;
+  el.ewChartContainer.style.height = `${state.tvHeight}px`;
   const innerWidget = el.tvWidgetContainer.querySelector(".tradingview-widget-container__widget");
   if (innerWidget) innerWidget.style.height = "100%";
   const iframe = el.tvWidgetContainer.querySelector("iframe");
   if (iframe) iframe.style.height = "100%";
+
+  if (state.ewChart && el.ewChartContainer.clientWidth > 0) {
+    state.ewChart.applyOptions({
+      width: el.ewChartContainer.clientWidth,
+      height: state.tvHeight,
+    });
+  }
 
   el.tvSizeGroup.querySelectorAll("[data-tv-height]").forEach((btn) => {
     const h = Number(btn.getAttribute("data-tv-height"));
@@ -1572,7 +1645,274 @@ function applyTvHeight() {
   });
 }
 
+function stopEwAutoRefresh() {
+  if (state.ewRefreshTimerId) {
+    clearInterval(state.ewRefreshTimerId);
+    state.ewRefreshTimerId = null;
+  }
+}
+
+function startEwAutoRefresh() {
+  stopEwAutoRefresh();
+  state.ewRefreshTimerId = setInterval(() => {
+    if (!document.hidden && state.chartMode === "ew" && !state.tvCollapsed && isConfigured()) {
+      loadEwChartData(false);
+    }
+  }, 25_000);
+}
+
+function ensureEwChart() {
+  if (state.ewChart) return true;
+  if (!window.LightweightCharts || typeof window.LightweightCharts.createChart !== "function") {
+    el.ewLiveDistance.textContent = "Chart-Bibliothek nicht geladen – wechsle zu TradingView.";
+    return false;
+  }
+
+  const LWC = window.LightweightCharts;
+  const chart = LWC.createChart(el.ewChartContainer, {
+    width: el.ewChartContainer.clientWidth || 640,
+    height: state.tvHeight,
+    layout: {
+      background: { type: LWC.ColorType.Solid, color: "#090d16" },
+      textColor: "#cbd5e1",
+      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    },
+    grid: {
+      vertLines: { color: "rgba(35, 48, 70, 0.35)" },
+      horzLines: { color: "rgba(35, 48, 70, 0.35)" },
+    },
+    crosshair: {
+      mode: LWC.CrosshairMode.Normal,
+    },
+    rightPriceScale: {
+      borderColor: "#233046",
+      scaleMargins: { top: 0.1, bottom: 0.1 },
+    },
+    timeScale: {
+      borderColor: "#233046",
+      timeVisible: true,
+      secondsVisible: false,
+    },
+    localization: {
+      locale: "de-DE",
+      priceFormatter: (p) => Number(p).toFixed(3),
+    },
+  });
+
+  const candleSeries = chart.addCandlestickSeries({
+    upColor: "#10b981",
+    downColor: "#f43f5e",
+    borderUpColor: "#10b981",
+    borderDownColor: "#f43f5e",
+    wickUpColor: "#10b981",
+    wickDownColor: "#f43f5e",
+    priceFormat: { type: "price", precision: 3, minMove: 0.001 },
+  });
+
+  const ema20Series = chart.addLineSeries({
+    color: "#38bdf8",
+    lineWidth: 1.5,
+    priceLineVisible: false,
+    lastValueVisible: false,
+    crosshairMarkerVisible: false,
+  });
+
+  const ema50Series = chart.addLineSeries({
+    color: "#f59e0b",
+    lineWidth: 1.5,
+    priceLineVisible: false,
+    lastValueVisible: false,
+    crosshairMarkerVisible: false,
+  });
+
+  state.ewChart = chart;
+  state.ewCandleSeries = candleSeries;
+  state.ewEma20Series = ema20Series;
+  state.ewEma50Series = ema50Series;
+
+  if (typeof ResizeObserver === "function") {
+    state.ewResizeObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0 && state.ewChart) {
+        state.ewChart.applyOptions({
+          width: Math.floor(rect.width),
+          height: Math.floor(rect.height),
+        });
+      }
+    });
+    state.ewResizeObserver.observe(el.ewChartContainer);
+  }
+
+  return true;
+}
+
+function applyEwEmaSeries() {
+  if (!state.ewEma20Series || !state.ewEma50Series) return;
+  if (!state.ewShowEma || !state.ewLastOhlc) {
+    state.ewEma20Series.setData([]);
+    state.ewEma50Series.setData([]);
+    return;
+  }
+  state.ewEma20Series.setData(state.ewLastOhlc.ema20 || []);
+  state.ewEma50Series.setData(state.ewLastOhlc.ema50 || []);
+}
+
+async function loadEwChartData(fitContent = false) {
+  if (!isConfigured()) {
+    el.ewLiveDistance.textContent = "Bitte zuerst Worker-Setup konfigurieren.";
+    return;
+  }
+  if (!ensureEwChart()) return;
+
+  try {
+    const data = await apiFetch(
+      `/ohlc?interval=${encodeURIComponent(state.tvInterval)}&limit=180`,
+      { method: "GET" }
+    );
+    if (!Array.isArray(data?.bars) || data.bars.length === 0) return;
+
+    state.ewLastOhlc = data;
+    state.ewLivePrice = data.livePrice ?? data.bars[data.bars.length - 1].close;
+    state.ewCandleSeries.setData(data.bars);
+    applyEwEmaSeries();
+    if (fitContent) {
+      state.ewChart.timeScale().fitContent();
+    }
+    updateEwChartOverlays();
+  } catch (err) {
+    console.warn("EW Chart OHLC load failed:", err);
+    el.ewLiveDistance.textContent = `OHLC-Fehler: ${err.message}`;
+  }
+}
+
+function updateEwChartOverlays() {
+  el.ewScenarioGroup.querySelectorAll("[data-ew-rank]").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.getAttribute("data-ew-rank")) === state.ewScenarioRank);
+  });
+
+  if (!state.ewCandleSeries || !window.LightweightCharts) return;
+
+  // Alte Preislinien entfernen
+  for (const line of state.ewPriceLines) {
+    try {
+      state.ewCandleSeries.removePriceLine(line);
+    } catch {
+      // ignore
+    }
+  }
+  state.ewPriceLines = [];
+
+  const entry = state.history.find((i) => i.id === state.activeEntryId) || state.history[0];
+  const counts = entry?.analysis?.counts || [];
+  const count = counts.find((c) => c.rank === state.ewScenarioRank) || counts[0] || null;
+  const LWC = window.LightweightCharts;
+
+  if (!count) {
+    el.ewLiveDistance.className = "ew-live-distance muted-sm";
+    el.ewLiveDistance.textContent = state.ewLivePrice
+      ? `XAGUSD Spot: ${formatPrice(state.ewLivePrice)} · Starte eine Analyse für EW-Linien`
+      : "Starte eine Analyse für EW-Linien im Chart.";
+    return;
+  }
+
+  // 1. Invalidierung (rot gestrichelt)
+  if (Number.isFinite(Number(count.invalidation)) && Number(count.invalidation) > 0) {
+    const invPrice = Number(count.invalidation);
+    state.ewPriceLines.push(
+      state.ewCandleSeries.createPriceLine({
+        price: invPrice,
+        color: "#f43f5e",
+        lineWidth: 2,
+        lineStyle: LWC.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `Inv #${count.rank}`,
+      })
+    );
+
+    // Live-Abstand zur Invalidierung berechnen
+    if (Number.isFinite(Number(state.ewLivePrice))) {
+      const live = Number(state.ewLivePrice);
+      const diff = live - invPrice;
+      const pct = (diff / invPrice) * 100;
+      const isBullBreached = count.bias === "bullish" && live < invPrice;
+      const isBearBreached = count.bias === "bearish" && live > invPrice;
+      const breached = isBullBreached || isBearBreached;
+
+      el.ewLiveDistance.className = `ew-live-distance ${breached ? "breached" : "safe"}`;
+      el.ewLiveDistance.textContent = breached
+        ? `⚠ Inv #${count.rank} (${formatPrice(invPrice)}) gerissen! Live: ${formatPrice(live)}`
+        : `Live: ${formatPrice(live)} · Abstand Inv #${count.rank}: ${diff >= 0 ? "+" : ""}${diff.toFixed(
+            3
+          )} $ (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
+    } else {
+      el.ewLiveDistance.className = "ew-live-distance muted-sm";
+      el.ewLiveDistance.textContent = `Szenario #${count.rank} · Inv: ${formatPrice(invPrice)}`;
+    }
+  } else {
+    el.ewLiveDistance.className = "ew-live-distance muted-sm";
+    el.ewLiveDistance.textContent = state.ewLivePrice
+      ? `Live: ${formatPrice(state.ewLivePrice)} · Szenario #${count.rank}`
+      : `Szenario #${count.rank}`;
+  }
+
+  // 2. Kursziele (grün gepunktet)
+  for (const t of count.targets || []) {
+    const p = Number(t?.price);
+    if (!Number.isFinite(p) || p <= 0) continue;
+    state.ewPriceLines.push(
+      state.ewCandleSeries.createPriceLine({
+        price: p,
+        color: "#10b981",
+        lineWidth: 2,
+        lineStyle: LWC.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: String(t.label || "Ziel").slice(0, 18),
+      })
+    );
+  }
+
+  // 3. Schlüssel-Fibos (Golden Pocket 61.8/78.6 & Extensions 100/161.8)
+  if (state.ewShowFibos && count.fibonacci) {
+    for (const r of count.fibonacci.retracements || []) {
+      if (!r.highlight) continue;
+      state.ewPriceLines.push(
+        state.ewCandleSeries.createPriceLine({
+          price: Number(r.price),
+          color: "rgba(245, 158, 11, 0.85)",
+          lineWidth: 1,
+          lineStyle: LWC.LineStyle.SparseDotted,
+          axisLabelVisible: true,
+          title: `Retr ${r.label}`,
+        })
+      );
+    }
+    for (const e of count.fibonacci.extensions || []) {
+      if (!e.highlight) continue;
+      state.ewPriceLines.push(
+        state.ewCandleSeries.createPriceLine({
+          price: Number(e.price),
+          color: "rgba(56, 189, 248, 0.8)",
+          lineWidth: 1,
+          lineStyle: LWC.LineStyle.SparseDotted,
+          axisLabelVisible: true,
+          title: `Ext ${e.label}`,
+        })
+      );
+    }
+  }
+}
+
 function renderTradingViewWidget() {
+  const isEw = state.chartMode === "ew";
+
+  el.chartModeGroup.querySelectorAll("[data-chart-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-chart-mode") === state.chartMode);
+  });
+  el.tvSymbolSelect.classList.toggle("hidden", isEw);
+  el.ewOverlayBar.classList.toggle("hidden", !isEw || state.tvCollapsed);
+  el.ewShowFibos.checked = state.ewShowFibos;
+  el.ewShowEma.checked = state.ewShowEma;
+
   el.tvSymbolSelect.value = state.tvSymbol;
   el.tvTimeframeGroup.querySelectorAll("[data-tv-interval]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-tv-interval") === state.tvInterval);
@@ -1583,8 +1923,26 @@ function renderTradingViewWidget() {
   el.toggleLiveChartBtn.textContent = state.tvCollapsed ? "Ausklappen" : "Einklappen";
   el.toggleLiveChartBtn.setAttribute("aria-expanded", String(!state.tvCollapsed));
 
+  if (state.tvCollapsed) {
+    el.tvWidgetContainer.innerHTML = "";
+    stopEwAutoRefresh();
+    return;
+  }
+
+  if (isEw) {
+    el.tvWidgetContainer.classList.add("hidden");
+    el.tvWidgetContainer.innerHTML = "";
+    el.ewChartContainer.classList.remove("hidden");
+    loadEwChartData(true);
+    startEwAutoRefresh();
+    return;
+  }
+
+  // Klassischer TradingView-Embed-Modus
+  stopEwAutoRefresh();
+  el.ewChartContainer.classList.add("hidden");
+  el.tvWidgetContainer.classList.remove("hidden");
   el.tvWidgetContainer.innerHTML = "";
-  if (state.tvCollapsed) return;
 
   const inner = document.createElement("div");
   inner.className = "tradingview-widget-container__widget";

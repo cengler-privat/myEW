@@ -60,12 +60,16 @@
     <main class="main-grid">
       <!-- Left Column: Live Chart + Intake + Results + Chat -->
       <div class="primary-col">
-        <!-- Live XAGUSD TradingView Widget (höhenverstellbar per Maus & Presets) -->
+        <!-- Live XAGUSD Chart (EW-Overlay-Chart mit Linien & TradingView-Umschalter) -->
         <section id="liveChartSection" class="card live-chart-card" aria-labelledby="liveChartHeading">
           <div class="live-chart-header">
             <div class="live-chart-title-wrap">
               <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
-              <select id="tvSymbolSelect" class="tv-select" aria-label="Silber-Feed wählen">
+              <div id="chartModeGroup" class="tv-tf-group" role="group" aria-label="Chart-Modus">
+                <button type="button" class="tv-tf-btn active" data-chart-mode="ew">EW-Chart</button>
+                <button type="button" class="tv-tf-btn" data-chart-mode="tv">TradingView</button>
+              </div>
+              <select id="tvSymbolSelect" class="tv-select hidden" aria-label="Silber-Feed wählen">
                 <option value="OANDA:XAGUSD">OANDA:XAGUSD</option>
                 <option value="TVC:SILVER">TVC:SILVER</option>
                 <option value="FX_IDC:XAGUSD">FX_IDC:XAGUSD</option>
@@ -89,8 +93,30 @@
               </button>
             </div>
           </div>
+
+          <!-- EW Overlay Controls (nur im EW-Chart-Modus sichtbar) -->
+          <div id="ewOverlayBar" class="ew-overlay-bar">
+            <div class="ew-overlay-left">
+              <div id="ewScenarioGroup" class="tv-tf-group" role="group" aria-label="EW-Szenario im Chart">
+                <button type="button" class="tv-tf-btn active" data-ew-rank="1">#1 Primär</button>
+                <button type="button" class="tv-tf-btn" data-ew-rank="2">#2 Alt</button>
+                <button type="button" class="tv-tf-btn" data-ew-rank="3">#3 Alt</button>
+              </div>
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowFibos" checked />
+                <span>Fibos</span>
+              </label>
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowEma" checked />
+                <span>EMA 20/50</span>
+              </label>
+            </div>
+            <div id="ewLiveDistance" class="ew-live-distance muted-sm">Lade XAGUSD Live-Kerzen…</div>
+          </div>
+
           <div id="tvWidgetWrap" class="tv-widget-wrap">
-            <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame"></div>
+            <div id="ewChartContainer" class="ew-chart-frame"></div>
+            <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame hidden"></div>
             <div
               id="tvResizeHandle"
               class="tv-resize-handle"
@@ -389,6 +415,7 @@
   <!-- Toast Notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="./app.js" type="module"></script>
 </body>
 </html>
