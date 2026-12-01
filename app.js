@@ -102,7 +102,9 @@ const el = {
   imageQueue: document.getElementById("imageQueue"),
   noteInput: document.getElementById("noteInput"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
+  contextTooltipWrap: document.getElementById("contextTooltipWrap"),
   contextPreviewText: document.getElementById("contextPreviewText"),
+  optionalIntakeDrawer: document.getElementById("optionalIntakeDrawer"),
   liveModeGroup: document.getElementById("liveModeGroup"),
   liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
@@ -144,6 +146,7 @@ const el = {
   closeLightboxBtn: document.getElementById("closeLightboxBtn"),
 
   chatSection: document.getElementById("chatSection"),
+  chatContextTooltipWrap: document.getElementById("chatContextTooltipWrap"),
   chatContextBadge: document.getElementById("chatContextBadge"),
   clearChatBtn: document.getElementById("clearChatBtn"),
   chatIncludeContext: document.getElementById("chatIncludeContext"),
@@ -221,6 +224,37 @@ function sourceLabel(source) {
   if (source === "tradingview") return "TradingView";
   if (source === "share-target") return "Share-Target";
   return "PWA";
+}
+
+const EW_DEGREE_INFO = [
+  ["grand supercycle", "Grand Supercycle: Jahrzehnte–Jahrhunderte (Jahres-/Monatschart)"],
+  ["supercycle", "Supercycle: Jahre–Jahrzehnte (Monats-/Wochenchart)"],
+  ["cycle", "Cycle: Monate–Jahre (Wochen-/Tageschart)"],
+  ["primary", "Primary: Wochen–Monate (Tages-/Wochenchart)"],
+  ["intermediate", "Intermediate: Tage–Wochen (4h–1D Chart)"],
+  ["minor", "Minor: Stunden–Tage (1h–4h Chart)"],
+  ["subminuette", "Subminuette: Sekunden–Minuten (1m–5m Chart)"],
+  ["minuette", "Minuette: Minuten (5m–15m Chart)"],
+  ["minute", "Minute: Minuten–Stunden (15m–1h Chart)"],
+  ["micro", "Micro: Ultrakurzfristig (1m Chart)"],
+];
+
+function getDegreeTooltip(degreeRaw) {
+  const lower = String(degreeRaw || "").toLowerCase();
+  const matches = [];
+  for (const [key, desc] of EW_DEGREE_INFO) {
+    if (lower.includes(key)) {
+      // Verhindern, dass "supercycle" doppelt bei "grand supercycle" oder "minute" bei "minuette" matcht
+      if (key === "supercycle" && lower.includes("grand supercycle")) continue;
+      if (key === "cycle" && lower.includes("supercycle")) continue;
+      if (key === "minuette" && lower.includes("subminuette")) continue;
+      matches.push(desc);
+    }
+  }
+  if (matches.length > 0) {
+    return matches.join(" · ");
+  }
+  return `Elliott-Wellen-Grad (${degreeRaw || "n/a"}): zeitliche Einordnung der aktuellen Wellenstruktur.`;
 }
 
 function showToast(message, type = "info") {
@@ -428,9 +462,12 @@ async function addFilesToQueue(fileList, source = "pwa") {
 function renderQueue() {
   const count = state.queue.length;
   el.queueCountBadge.textContent = count === 1 ? "1 Bild" : `${count} Bilder`;
-  el.queueCountBadge.className = count > 0 ? "pill pill-accent" : "pill pill-muted";
+  el.queueCountBadge.className = count > 0 ? "pill pill-accent" : "pill pill-muted hidden";
   el.clearQueueBtn.classList.toggle("hidden", count === 0);
   el.imageQueue.classList.toggle("hidden", count === 0);
+  if (count > 0 && el.optionalIntakeDrawer) {
+    el.optionalIntakeDrawer.open = true;
+  }
 
   el.imageQueue.innerHTML = state.queue
     .map((item) => {
@@ -700,23 +737,22 @@ function buildPreviousContextPayload() {
 function updateContextPreview() {
   updateChatContextUI();
   const entry = getActiveContextSourceEntry();
+  let tipText = "";
   if (!entry) {
-    el.contextPreviewText.textContent =
-      "Kein vorheriger Verlauf vorhanden – es wird eine frische Erstzählung erstellt.";
-    return;
+    tipText = "Kein vorheriger Verlauf vorhanden – es wird eine frische Erstzählung erstellt.";
+  } else if (!state.useContext) {
+    tipText = "Deaktiviert – die nächste Analyse startet neutral ohne Alt-Kontext.";
+  } else {
+    const primary = entry.analysis?.counts?.[0];
+    const dt = formatDateTime(entry.createdAt);
+    const phase = primary?.wavePhase || entry.analysis?.summary || "Vorherige Analyse";
+    const inv = primary?.invalidation ? ` · Inv: ${formatPrice(primary.invalidation)}` : "";
+    tipText = `Basis (${dt}): ${phase}${inv}`;
   }
-
-  if (!state.useContext) {
-    el.contextPreviewText.textContent =
-      "Deaktiviert – die nächste Analyse startet komplett neutral ohne Alt-Kontext.";
-    return;
+  el.contextPreviewText.textContent = tipText;
+  if (el.contextTooltipWrap) {
+    el.contextTooltipWrap.setAttribute("data-tooltip", tipText);
   }
-
-  const primary = entry.analysis?.counts?.[0];
-  const dt = formatDateTime(entry.createdAt);
-  const phase = primary?.wavePhase || entry.analysis?.summary || "Vorherige Analyse";
-  const inv = primary?.invalidation ? ` · Inv: ${formatPrice(primary.invalidation)}` : "";
-  el.contextPreviewText.textContent = `Basis (${dt}): ${phase}${inv}`;
 }
 
 async function runLiveAnalysis() {
@@ -989,7 +1025,11 @@ function renderActiveEntry() {
               <div class="count-title-row">
                 <span class="rank-badge">${rankLabel}</span>
                 <span class="pill ${biasPillClass(count.bias)}">${biasLabel(count.bias)}</span>
-                <span class="pill pill-muted">${escapeHtml(count.degree || "Grad n/a")}</span>
+                <span
+                  class="pill pill-muted degree-pill has-tooltip"
+                  tabindex="0"
+                  data-tooltip="${escapeHtml(getDegreeTooltip(count.degree))}"
+                >${escapeHtml(count.degree || "Grad n/a")}</span>
               </div>
               <h3 class="count-phase">${escapeHtml(count.wavePhase)}</h3>
             </div>
@@ -1007,7 +1047,7 @@ function renderActiveEntry() {
 
           <div class="key-levels-grid">
             <div class="level-box invalidation">
-              <div class="level-box-title">Invalidierung</div>
+              <div class="level-box-title has-tooltip" tabindex="0" data-tooltip="K.-o.-Marke: Bei Bruch ist diese Elliott-Wellen-Zählung ungültig.">Invalidierung ⓘ</div>
               <div class="invalidation-price">${formatPrice(count.invalidation)}</div>
               ${
                 count.invalidationReason
@@ -1016,7 +1056,7 @@ function renderActiveEntry() {
               }
             </div>
             <div class="level-box targets">
-              <div class="level-box-title">Kursziele</div>
+              <div class="level-box-title has-tooltip" tabindex="0" data-tooltip="Erwartete Zielbereiche für diese Wellenphase.">Kursziele ⓘ</div>
               <div class="targets-list">${targetsHtml}</div>
             </div>
           </div>
@@ -2067,29 +2107,29 @@ function formatChatMarkdown(rawText) {
 
 function updateChatContextUI() {
   const entry = getActiveContextSourceEntry();
+  let tip = "";
   if (!state.chatIncludeContext) {
-    el.chatContextBadge.textContent = "Freier Modus";
+    el.chatContextBadge.textContent = "Frei";
     el.chatContextBadge.className = "pill pill-muted";
-    el.chatContextHint.textContent =
-      "Freier Chat ohne Chart-Kontext – ideal für allgemeine Fragen zu Silber, EW-Regeln oder Risikomanagement.";
-    return;
+    tip = "Freier Chat ohne Chart-Kontext – ideal für allgemeine Fragen zu Silber & EW-Regeln.";
+  } else if (!entry) {
+    el.chatContextBadge.textContent = "Kontext";
+    el.chatContextBadge.className = "pill pill-muted";
+    tip = "Noch keine Analyse vorhanden – du kannst trotzdem freie Fragen zu XAGUSD stellen.";
+  } else {
+    el.chatContextBadge.textContent = "Kontext";
+    el.chatContextBadge.className = "pill pill-accent";
+    const primary = entry.analysis?.counts?.[0];
+    const price = formatPrice(entry.analysis?.detectedPrice);
+    const tfs = (entry.analysis?.detectedTimeframes || []).join(" · ");
+    tip = `Aktiv (${formatDateTime(entry.createdAt)}): ${primary?.wavePhase || "XAGUSD-Analyse"}${
+      price !== "—" ? ` · ${price}` : ""
+    }${tfs ? ` (${tfs})` : ""}`;
   }
-
-  el.chatContextBadge.textContent = entry ? "Mit Kontext" : "Kein Verlauf";
-  el.chatContextBadge.className = entry ? "pill pill-accent" : "pill pill-muted";
-
-  if (!entry) {
-    el.chatContextHint.textContent =
-      "Noch keine Analyse vorhanden – du kannst trotzdem jederzeit freie Fragen zu XAGUSD stellen.";
-    return;
+  el.chatContextHint.textContent = tip;
+  if (el.chatContextTooltipWrap) {
+    el.chatContextTooltipWrap.setAttribute("data-tooltip", tip);
   }
-
-  const primary = entry.analysis?.counts?.[0];
-  const price = formatPrice(entry.analysis?.detectedPrice);
-  const tfs = (entry.analysis?.detectedTimeframes || []).join(" · ");
-  el.chatContextHint.textContent = `Aktiv (${formatDateTime(entry.createdAt)}): ${
-    primary?.wavePhase || "XAGUSD-Analyse"
-  }${price !== "—" ? ` · ${price}` : ""}${tfs ? ` (${tfs})` : ""}`;
 }
 
 function renderChatMessages() {

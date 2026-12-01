@@ -132,106 +132,110 @@
           </div>
         </section>
 
-        <!-- Chart Intake & 1-Click Live Analysis Card -->
+        <!-- 1-Click Live Analysis Card (Clean & Focused) -->
         <section class="card intake-card" aria-labelledby="intakeHeading">
-          <div class="card-header">
-            <div>
-              <h2 id="intakeHeading">XAGUSD Analyse starten</h2>
-              <p class="muted-sm">1-Klick Live-Daten (15m + 1h + 4h) oder optional mit TradingView-Screenshot inkl. Croc 3.0</p>
+          <div class="intake-top-row">
+            <div class="title-with-tip">
+              <h2 id="intakeHeading">XAGUSD Analyse</h2>
+              <button
+                type="button"
+                class="info-tip has-tooltip"
+                aria-label="Info zur Live-Analyse"
+                data-tooltip="Holt exakte XAGUSD-Spot-Kerzen + EMA 20/50, RSI(14), MACD & ATR direkt im Worker – kein Screenshot nötig. Optional per ⌘+V Croc-3.0-Charts ergänzen."
+              >ⓘ</button>
             </div>
-            <span id="queueCountBadge" class="pill pill-muted">0 Bilder</span>
+
+            <div class="intake-top-right">
+              <label
+                class="compact-check has-tooltip"
+                for="useContextCheckbox"
+                id="contextTooltipWrap"
+                data-tooltip="Übernimmt die letzte XAGUSD-Analyse automatisch als Kontext für eine konsistente Fortführung."
+              >
+                <input type="checkbox" id="useContextCheckbox" checked />
+                <span>Kontext</span>
+              </label>
+              <span id="queueCountBadge" class="pill pill-muted hidden">0 Bilder</span>
+            </div>
           </div>
+
+          <!-- Hidden legacy preview target (kept for tooltip sync) -->
+          <span id="contextPreviewText" class="sr-only"></span>
 
           <!-- Primary 1-Click Live OHLC / Hybrid CTA -->
           <div class="live-analyze-box">
             <div id="liveModeGroup" class="live-mode-group" role="group" aria-label="Analyse-Zeitebenen wählen">
-              <button type="button" class="live-mode-btn" data-live-mode="intraday">
+              <button type="button" class="live-mode-btn has-tooltip" data-live-mode="intraday" data-tooltip="Sub-Wellen-Zoom (Minuette/Subminuette) mit engen Intraday-Pivots & engem Stop">
                 <strong>Intraday</strong>
                 <span>1m · 5m · 15m</span>
               </button>
-              <button type="button" class="live-mode-btn active" data-live-mode="standard">
+              <button type="button" class="live-mode-btn active has-tooltip" data-live-mode="standard" data-tooltip="Multi-Timeframe-Standard (Minor/Intermediate) für Swing-Struktur & Timing">
                 <strong>Standard</strong>
                 <span>15m · 1h · 4h</span>
               </button>
-              <button type="button" class="live-mode-btn" data-live-mode="macro">
+              <button type="button" class="live-mode-btn has-tooltip" data-live-mode="macro" data-tooltip="Übergeordnete Tages- & Mehrtages-Struktur (Intermediate/Primary)">
                 <strong>Big Picture</strong>
                 <span>1h · 4h · 1d</span>
               </button>
             </div>
             <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
               <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-              <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD (15m + 1h + 4h)</span>
+              <span id="liveAnalyzeLabel">⚡ Live-Analyse Standard (15m + 1h + 4h)</span>
             </button>
             <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
-            <p id="liveAnalyzeSub" class="muted-sm live-analyze-sub">
-              Holt exakte XAGUSD-Spot-Kerzen (15m/1h/4h) + EMA 20/50, RSI(14), MACD &amp; ATR direkt im Worker – kein Screenshot und kein API-Key nötig. Angehängte Croc-3.0-Charts werden automatisch mitkombiniert.
-            </p>
-          </div>
-
-          <!-- Optional Note & Context Continuity -->
-          <div class="field-group">
-            <label for="noteInput" class="field-label">Optionale Notiz (z. B. Fokus, News-Event, Croc-Beobachtung)</label>
-            <input
-              type="text"
-              id="noteInput"
-              class="input"
-              maxlength="400"
-              placeholder="z. B. Prüfe ob Welle 2 abgeschlossen ist..."
-            />
-          </div>
-
-          <div class="context-box">
-            <label class="checkbox-row" for="useContextCheckbox">
-              <input type="checkbox" id="useContextCheckbox" checked />
-              <span>
-                <strong>Vorherigen XAGUSD-Kontext automatisch übernehmen</strong>
-                <small id="contextPreviewText" class="context-preview">Kein vorheriger Verlauf vorhanden – Erstzählung wird erstellt.</small>
-              </span>
-            </label>
           </div>
 
           <!-- Hidden File Inputs -->
           <input type="file" id="fileInput" accept="image/*" multiple class="sr-only" />
           <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr-only" />
 
-          <!-- Optional Screenshot / Croc 3.0 Fallback -->
-          <div class="croc-fallback-divider">
-            <span>Optional: TradingView-Screenshot inkl. Croc 3.0 ergänzen</span>
-          </div>
+          <!-- Optional Screenshot / Croc 3.0 & Note Drawer (collapsed by default) -->
+          <details id="optionalIntakeDrawer" class="optional-drawer">
+            <summary class="optional-drawer-summary">
+              <span>📸 Optional: Croc-3.0-Screenshot oder Notiz ergänzen</span>
+              <span class="optional-drawer-hint">⌘+V jederzeit möglich</span>
+            </summary>
 
-          <!-- Dropzone -->
-          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Optionalen Chart-Screenshot hier ablegen oder klicken">
-            <div class="dropzone-icon" aria-hidden="true">📸</div>
-            <div class="dropzone-title">TV-Screenshot ablegen oder <kbd>⌘</kbd>/<kbd>Strg</kbd>+<kbd>V</kbd> drücken</div>
-            <div class="dropzone-sub">Tipp am Mac: <kbd>⌘</kbd>+<kbd>⇧</kbd>+<kbd>⌃</kbd>+<kbd>4</kbd> → hier <kbd>⌘</kbd>+<kbd>V</kbd> · kombiniert Croc 3.0 mit Live-Daten oder analysiert pur</div>
-          </div>
+            <div class="optional-drawer-body">
+              <div class="field-group">
+                <input
+                  type="text"
+                  id="noteInput"
+                  class="input"
+                  maxlength="400"
+                  placeholder="Optionale Notiz (z. B. Fokus auf Welle 4 oder Croc-Signal)…"
+                />
+              </div>
 
-          <!-- Quick Intake Buttons -->
-          <div class="intake-actions">
-            <button type="button" id="pickFilesBtn" class="btn btn-secondary">
-              📁 Dateien / Galerie
-            </button>
-            <button type="button" id="cameraBtn" class="btn btn-secondary">
-              📷 Kamera
-            </button>
-            <button type="button" id="pasteBtn" class="btn btn-secondary">
-              📋 Einfügen
-            </button>
-            <button type="button" id="clearQueueBtn" class="btn btn-ghost hidden">
-              Leeren
-            </button>
-          </div>
+              <div id="dropzone" class="dropzone dropzone-compact" tabindex="0" role="button" aria-label="Optionalen Chart-Screenshot hier ablegen oder klicken">
+                <span class="dropzone-title">TV-Screenshot ablegen oder <kbd>⌘</kbd>+<kbd>V</kbd></span>
+              </div>
 
-          <!-- Queued Images Preview -->
-          <div id="imageQueue" class="image-queue hidden" aria-live="polite"></div>
+              <div class="intake-actions">
+                <button type="button" id="pickFilesBtn" class="btn btn-secondary btn-sm">
+                  📁 Dateien
+                </button>
+                <button type="button" id="cameraBtn" class="btn btn-secondary btn-sm">
+                  📷 Kamera
+                </button>
+                <button type="button" id="pasteBtn" class="btn btn-secondary btn-sm">
+                  📋 Einfügen
+                </button>
+                <button type="button" id="clearQueueBtn" class="btn btn-ghost btn-sm hidden">
+                  Leeren
+                </button>
+              </div>
 
-          <!-- Pure Vision-Only Fallback CTA (nur sichtbar wenn Bilder in Queue) -->
-          <div id="visionOnlyRow" class="analyze-row hidden">
-            <button type="button" id="analyzeBtn" class="btn btn-secondary btn-lg" disabled>
-              <span id="analyzeBtnSpinner" class="spinner hidden" aria-hidden="true"></span>
-              <span id="analyzeBtnLabel">Nur Chart-Bild(er) analysieren (ohne Live-OHLC)</span>
-            </button>
-          </div>
+              <div id="imageQueue" class="image-queue hidden" aria-live="polite"></div>
+
+              <div id="visionOnlyRow" class="analyze-row hidden">
+                <button type="button" id="analyzeBtn" class="btn btn-secondary btn-lg" disabled>
+                  <span id="analyzeBtnSpinner" class="spinner hidden" aria-hidden="true"></span>
+                  <span id="analyzeBtnLabel">Nur Chart-Bild(er) analysieren</span>
+                </button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <!-- Analysis Result Card -->
@@ -272,34 +276,38 @@
         <!-- Empty Result State -->
         <section id="emptyResultState" class="card empty-state">
           <div class="empty-icon" aria-hidden="true">∿</div>
-          <h3>Bereit für deine erste Silber-Analyse</h3>
-          <p class="muted-sm">
-            Füge 1 bis 6 XAGUSD-Charts ein (z. B. Daily + 4H + 1H). Der Worker ermittelt per Gemini Vision die Top-3 Elliott-Wellen-Zählungen und berechnet alle Fibonacci-Retracements &amp; -Extensions deterministisch nach.
-          </p>
+          <h3>Bereit für deine XAGUSD-Analyse</h3>
+          <p class="muted-sm">Klicke oben auf <strong>⚡ Live-Analyse</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
         </section>
 
         <!-- Central AI Chat Card (Text + Voice Input) -->
         <section id="chatSection" class="card chat-card" aria-labelledby="chatHeading">
           <div class="card-header">
-            <div>
-              <h2 id="chatHeading">XAGUSD KI-Chat (Co-Pilot)</h2>
-              <p class="muted-sm">Stelle Rückfragen zur aktuellen Analyse oder freie Fragen zu Silber, EW &amp; Fibos – per Text oder Sprache</p>
+            <div class="title-with-tip">
+              <h2 id="chatHeading">XAGUSD KI-Chat</h2>
+              <button
+                type="button"
+                class="info-tip has-tooltip"
+                aria-label="Info zum KI-Chat"
+                data-tooltip="Rückfragen zur aktiven Analyse oder freie Fragen zu Silber, EW-Regeln, CRV & Fibos – per Text oder Spracheingabe (🎤)."
+              >ⓘ</button>
             </div>
             <div class="chat-header-actions">
-              <span id="chatContextBadge" class="pill pill-accent">Mit Kontext</span>
+              <label
+                class="compact-check has-tooltip"
+                for="chatIncludeContext"
+                id="chatContextTooltipWrap"
+                data-tooltip="Sendet die aktive XAGUSD-Analyse & Verlauf als Kontext mit."
+              >
+                <input type="checkbox" id="chatIncludeContext" checked />
+                <span id="chatContextBadge" class="pill pill-accent">Kontext</span>
+              </label>
               <button type="button" id="clearChatBtn" class="btn btn-ghost btn-sm" title="Chat-Verlauf zurücksetzen">
                 Leeren
               </button>
             </div>
           </div>
-
-          <!-- Context Toggle -->
-          <div class="chat-context-bar">
-            <label class="checkbox-row chat-checkbox-row" for="chatIncludeContext">
-              <input type="checkbox" id="chatIncludeContext" checked />
-              <span id="chatContextHint" class="muted-sm">Aktive XAGUSD-Analyse &amp; Verlauf werden automatisch mitgesendet.</span>
-            </label>
-          </div>
+          <span id="chatContextHint" class="sr-only"></span>
 
           <!-- Quick Prompts -->
           <div id="chatQuickPrompts" class="quick-prompts">
@@ -351,9 +359,14 @@
       <aside class="sidebar-col" aria-labelledby="historyHeading">
         <section class="card history-card">
           <div class="card-header">
-            <div>
-              <h2 id="historyHeading">Verlauf (KV-Sync)</h2>
-              <p class="muted-sm">Synchronisiert zwischen MacBook &amp; Smartphone</p>
+            <div class="title-with-tip">
+              <h2 id="historyHeading">Verlauf</h2>
+              <button
+                type="button"
+                class="info-tip has-tooltip"
+                aria-label="Info zum Verlauf"
+                data-tooltip="Cloud-Synchronisation via Cloudflare KV zwischen MacBook & Smartphone."
+              >ⓘ</button>
             </div>
             <span id="historyCountBadge" class="pill pill-muted">0</span>
           </div>
