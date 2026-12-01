@@ -5,6 +5,8 @@
 
 const STORAGE_KEY = "silber_ew_settings_v1";
 const CHAT_STORAGE_KEY = "silber_ew_chat_v1";
+const LIVE_COOLDOWN_KEY = "silber_ew_live_cooldown_v1";
+const DEFAULT_LIVE_COOLDOWN_MS = 65_000;
 const MAX_CHAT_MESSAGES = 30;
 const SHARE_DB_NAME = "silber-ew-share-db";
 const SHARE_STORE_NAME = "shared-payload";
@@ -36,6 +38,8 @@ const state = {
   activeEntryId: null,
   isAnalyzing: false,
   isSyncing: false,
+  nextLiveAvailableAt: 0,
+  liveCooldownTimerId: null,
   deferredInstallPrompt: null,
 };
 
@@ -76,6 +80,7 @@ const el = {
   liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
   liveAnalyzeLabel: document.getElementById("liveAnalyzeLabel"),
+  liveErrorBox: document.getElementById("liveErrorBox"),
   visionOnlyRow: document.getElementById("visionOnlyRow"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   analyzeBtnSpinner: document.getElementById("analyzeBtnSpinner"),
@@ -406,18 +411,81 @@ function renderQueue() {
   updateAnalyzeButtonState();
 }
 
+function formatCountdown(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+
+function getLiveCooldownRemainingMs() {
+  return Math.max(0, state.nextLiveAvailableAt - Date.now());
+}
+
+function startLiveCooldown(untilTimestamp) {
+  const ts = Number(untilTimestamp) || 0;
+  state.nextLiveAvailableAt = ts;
+  try {
+    if (ts > Date.now()) {
+      localStorage.setItem(LIVE_COOLDOWN_KEY, String(ts));
+    } else {
+      localStorage.removeItem(LIVE_COOLDOWN_KEY);
+    }
+  } catch {
+    // ignore
+  }
+
+  if (state.liveCooldownTimerId) {
+    clearInterval(state.liveCooldownTimerId);
+    state.liveCooldownTimerId = null;
+  }
+
+  updateAnalyzeButtonState();
+
+  if (getLiveCooldownRemainingMs() > 0) {
+    state.liveCooldownTimerId = setInterval(() => {
+      if (getLiveCooldownRemainingMs() <= 0) {
+        clearInterval(state.liveCooldownTimerId);
+        state.liveCooldownTimerId = null;
+        state.nextLiveAvailableAt = 0;
+        try {
+          localStorage.removeItem(LIVE_COOLDOWN_KEY);
+        } catch {
+          // ignore
+        }
+      }
+      updateAnalyzeButtonState();
+    }, 1000);
+  }
+}
+
+function restoreLiveCooldown() {
+  try {
+    const raw = localStorage.getItem(LIVE_COOLDOWN_KEY);
+    const ts = Number(raw);
+    if (Number.isFinite(ts) && ts > Date.now()) {
+      startLiveCooldown(ts);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function updateAnalyzeButtonState() {
   const configured = isConfigured();
   const qLen = state.queue.length;
+  const remainingMs = getLiveCooldownRemainingMs();
 
   // 1-Klick Live-Analyse (funktioniert mit 0 Bildern oder hybrid mit Croc-3.0-Bildern)
-  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing;
+  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
   el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
   if (state.isAnalyzing) {
     el.liveAnalyzeLabel.textContent =
       qLen > 0
         ? "Analysiere Live-Daten + Croc-Chart(s)…"
-        : "Hole Live-Kerzen (15m/1h/4h) & analysiere…";
+        : "Hole Twelve-Data-Kerzen (15m/1h/4h) & analysiere…";
+  } else if (remainingMs > 0) {
+    el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
     el.liveAnalyzeLabel.textContent = `⚡ Hybrid-Analyse: Live-Daten (15m/1h/4h) + ${qLen} Chart(s)`;
   } else {
@@ -509,7 +577,10 @@ async function apiFetch(path, options = {}) {
 
   if (!res.ok || (data && data.ok === false)) {
     const msg = data?.error || `HTTP ${res.status} (${res.statusText})`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -601,8 +672,10 @@ function updateContextPreview() {
 }
 
 async function runLiveAnalysis() {
-  if (state.isAnalyzing || !isConfigured()) return;
+  if (state.isAnalyzing || !isConfigured() || getLiveCooldownRemainingMs() > 0) return;
 
+  el.liveErrorBox.classList.add("hidden");
+  el.liveErrorBox.textContent = "";
   state.isAnalyzing = true;
   updateAnalyzeButtonState();
 
@@ -637,16 +710,24 @@ async function runLiveAnalysis() {
       renderActiveEntry();
       updateContextPreview();
       setSyncPill("Verbunden", "pill-bull");
+      startLiveCooldown(data.nextLiveAvailableAt || Date.now() + DEFAULT_LIVE_COOLDOWN_MS);
       showToast(
         data.entry.source === "live-hybrid"
-          ? "Hybrid-Analyse (Live-OHLC + Croc-Chart) gespeichert."
-          : "XAGUSD Live-Analyse (15m + 1h + 4h) abgeschlossen.",
+          ? "Hybrid-Analyse (Twelve Data + Croc-Chart) gespeichert."
+          : "XAGUSD Live-Analyse (Twelve Data 15m + 1h + 4h) abgeschlossen.",
         "ok"
       );
       el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   } catch (err) {
     console.error("Live analysis error:", err);
+    el.liveErrorBox.textContent = `Live-Analyse fehlgeschlagen: ${err.message}`;
+    el.liveErrorBox.classList.remove("hidden");
+    if (err.data?.nextLiveAvailableAt) {
+      startLiveCooldown(err.data.nextLiveAvailableAt);
+    } else if (err.status === 429) {
+      startLiveCooldown(Date.now() + DEFAULT_LIVE_COOLDOWN_MS);
+    }
     showToast(`Live-Analyse fehlgeschlagen: ${err.message}`, "err");
   } finally {
     state.isAnalyzing = false;
@@ -1830,6 +1911,7 @@ async function registerServiceWorker() {
 async function init() {
   loadSettings();
   loadChatMessages();
+  restoreLiveCooldown();
   el.useContextCheckbox.checked = state.useContext;
   el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();

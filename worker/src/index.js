@@ -29,7 +29,8 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 let memoryModelsCache = { fetchedAt: 0, models: [] };
 let memoryLastWorkingModel = null;
 const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
-const OHLC_CACHE_TTL_MS = 30_000;
+const OHLC_CACHE_TTL_MS = 120_000; // 2 Minuten Cache schont das Twelve-Data-Limit
+const LIVE_COOLDOWN_MS = 65_000;   // 65 Sekunden Cooldown zwischen Live-Analysen (8 Credits/Min)
 const TWELVEDATA_TIMEOUT_MS = 12_000;
 const DEFAULT_LIVE_TIMEFRAMES = ["15min", "1h", "4h"];
 
@@ -1168,108 +1169,6 @@ async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
   return bars;
 }
 
-async function fetchYahooSilverSeries(interval) {
-  const cacheKey = `yahoo:${interval}`;
-  const now = Date.now();
-  const cached = memoryOhlcCache.get(cacheKey);
-  if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS) {
-    return cached.bars;
-  }
-
-  // Für 4h aggregieren wir deterministisch aus den 1h-Kerzen
-  if (interval === "4h") {
-    const hourly = await fetchYahooSilverSeries("1h");
-    const buckets = new Map();
-    for (const bar of hourly) {
-      const epochSec = Math.floor(bar.ts / 1000);
-      const bucketKey = Math.floor(epochSec / (4 * 3600));
-      const existing = buckets.get(bucketKey);
-      if (!existing) {
-        buckets.set(bucketKey, { ...bar });
-      } else {
-        existing.high = Math.max(existing.high, bar.high);
-        existing.low = Math.min(existing.low, bar.low);
-        existing.close = bar.close;
-        existing.datetime = bar.datetime;
-        existing.ts = bar.ts;
-      }
-    }
-    const bars4h = Array.from(buckets.values()).slice(-90);
-    if (bars4h.length < 15) {
-      throw new Error(`Zu wenige 4h-Kerzen aus Yahoo SI=F aggregiert (${bars4h.length}).`);
-    }
-    memoryOhlcCache.set(cacheKey, { fetchedAt: now, bars: bars4h });
-    return bars4h;
-  }
-
-  const yahooMap = {
-    "1min": { yInterval: "1m", range: "1d" },
-    "5min": { yInterval: "5m", range: "5d" },
-    "15min": { yInterval: "15m", range: "5d" },
-    "30min": { yInterval: "30m", range: "5d" },
-    "1h": { yInterval: "60m", range: "1mo" },
-    "1day": { yInterval: "1d", range: "6mo" },
-  };
-  const cfg = yahooMap[interval] || { yInterval: "60m", range: "1mo" };
-
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/SI%3DF?interval=${encodeURIComponent(
-    cfg.yInterval
-  )}&range=${encodeURIComponent(cfg.range)}`;
-
-  const res = await fetchWithTimeout(
-    url,
-    {
-      method: "GET",
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; SilberEWPilot/1.0)" },
-    },
-    TWELVEDATA_TIMEOUT_MS
-  );
-  if (!res.ok) {
-    throw new Error(`Yahoo Finance HTTP ${res.status} für ${interval}`);
-  }
-
-  const data = await res.json();
-  const result = data?.chart?.result?.[0];
-  const timestamps = result?.timestamp;
-  const quote = result?.indicators?.quote?.[0];
-  if (!Array.isArray(timestamps) || !quote) {
-    throw new Error(`Keine gültigen Yahoo-Daten für SI=F (${interval}).`);
-  }
-
-  const bars = [];
-  for (let i = 0; i < timestamps.length; i++) {
-    const o = Number(quote.open?.[i]);
-    const h = Number(quote.high?.[i]);
-    const l = Number(quote.low?.[i]);
-    const c = Number(quote.close?.[i]);
-    const ts = Number(timestamps[i]) * 1000;
-    if (
-      Number.isFinite(o) &&
-      Number.isFinite(h) &&
-      Number.isFinite(l) &&
-      Number.isFinite(c) &&
-      c > 0
-    ) {
-      bars.push({
-        ts,
-        datetime: new Date(ts).toISOString().replace("T", " ").slice(0, 16),
-        open: o,
-        high: h,
-        low: l,
-        close: c,
-      });
-    }
-  }
-
-  const trimmed = bars.slice(-90);
-  if (trimmed.length < 20) {
-    throw new Error(`Zu wenige gültige Yahoo-Kerzen für ${interval} (${trimmed.length}).`);
-  }
-
-  memoryOhlcCache.set(cacheKey, { fetchedAt: now, bars: trimmed });
-  return trimmed;
-}
-
 async function fetchLiveXagSnapshot(env, requestedTimeframes) {
   const allowed = new Set(["1min", "5min", "15min", "30min", "1h", "4h", "1day"]);
   const intervals =
@@ -1279,35 +1178,11 @@ async function fetchLiveXagSnapshot(env, requestedTimeframes) {
 
   const finalIntervals = intervals.length > 0 ? intervals : DEFAULT_LIVE_TIMEFRAMES;
 
-  // 1. Primär: Twelve Data (falls Key gesetzt)
-  if (env.TWELVEDATA_API_KEY) {
-    try {
-      const results = [];
-      for (const interval of finalIntervals) {
-        const bars = await fetchTwelveDataSeries(env.TWELVEDATA_API_KEY, interval, 90);
-        results.push({
-          interval,
-          label: normalizeLiveTfLabel(interval),
-          metrics: computeIndicatorsForSeries(bars),
-        });
-      }
-      return {
-        fetchedAt: new Date().toISOString(),
-        symbol: "XAGUSD",
-        provider: "Twelve Data (XAG/USD)",
-        livePrice: results[0]?.metrics?.lastClose ?? null,
-        series: results,
-      };
-    } catch (tdErr) {
-      console.warn("Twelve Data fehlgeschlagen, schalte auf Yahoo SI=F um:", tdErr.message);
-    }
-  }
-
-  // 2. Automatischer kostenloser Failover: Yahoo Finance COMEX Silver (SI=F)
-  const yahooResults = [];
+  // Sequenzieller Abruf über Twelve Data (XAG/USD Spot) – schont per-second Rate-Limits
+  const results = [];
   for (const interval of finalIntervals) {
-    const bars = await fetchYahooSilverSeries(interval);
-    yahooResults.push({
+    const bars = await fetchTwelveDataSeries(env.TWELVEDATA_API_KEY, interval, 90);
+    results.push({
       interval,
       label: normalizeLiveTfLabel(interval),
       metrics: computeIndicatorsForSeries(bars),
@@ -1317,9 +1192,9 @@ async function fetchLiveXagSnapshot(env, requestedTimeframes) {
   return {
     fetchedAt: new Date().toISOString(),
     symbol: "XAGUSD",
-    provider: "Yahoo Finance (SI=F Silber)",
-    livePrice: yahooResults[0]?.metrics?.lastClose ?? null,
-    series: yahooResults,
+    provider: "Twelve Data (XAG/USD Spot)",
+    livePrice: results[0]?.metrics?.lastClose ?? null,
+    series: results,
   };
 }
 
@@ -1422,6 +1297,18 @@ async function handleAnalyzeLive(request, env) {
       env
     );
   }
+  if (!env.TWELVEDATA_API_KEY) {
+    return jsonResponse(
+      {
+        ok: false,
+        error:
+          "Live-Daten nicht aktiviert: Bitte Secret TWELVEDATA_API_KEY im Worker setzen (twelvedata.com).",
+      },
+      500,
+      request,
+      env
+    );
+  }
 
   let body = {};
   try {
@@ -1504,12 +1391,31 @@ async function handleAnalyzeLive(request, env) {
     const existing = await loadHistory(env);
     await saveHistory(env, [entry, ...existing]);
 
-    return jsonResponse({ ok: true, entry }, 200, request, env);
+    const nextLiveAvailableAt = Date.now() + LIVE_COOLDOWN_MS;
+    return jsonResponse(
+      {
+        ok: true,
+        entry,
+        cooldownSec: Math.round(LIVE_COOLDOWN_MS / 1000),
+        nextLiveAvailableAt,
+      },
+      200,
+      request,
+      env
+    );
   } catch (err) {
     console.error("AnalyzeLive error:", err);
+    const msg = err.message || "Live-Analyse fehlgeschlagen.";
+    const isRateLimit = /429|credit|limit|minute/i.test(msg);
+    const retryAfterSec = isRateLimit ? Math.round(LIVE_COOLDOWN_MS / 1000) : 0;
     return jsonResponse(
-      { ok: false, error: err.message || "Live-Analyse fehlgeschlagen." },
-      502,
+      {
+        ok: false,
+        error: msg,
+        retryAfterSec,
+        nextLiveAvailableAt: isRateLimit ? Date.now() + LIVE_COOLDOWN_MS : null,
+      },
+      isRateLimit ? 429 : 502,
       request,
       env
     );
