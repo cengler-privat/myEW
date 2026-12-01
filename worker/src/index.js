@@ -437,14 +437,21 @@ async function callGeminiWithFailover(env, contents, options = {}) {
         }
 
         // Letztes funktionierendes Modell pro Tier cachen
-        if (memoryLastWorkingModel[aiDepth] !== modelName) {
+        // Im Deep-Modus nur echte Pro-Modelle cachen, damit Pro beim nächsten Mal wieder probiert wird
+        const shouldCacheModel = aiDepth !== "deep" || /-pro\b/i.test(modelName);
+        if (shouldCacheModel && memoryLastWorkingModel[aiDepth] !== modelName) {
           memoryLastWorkingModel[aiDepth] = modelName;
           if (env.EW_HISTORY) {
             await env.EW_HISTORY.put(lastKey, modelName).catch(() => {});
           }
         }
 
-        return { modelUsed: modelName, rawText: text };
+        const failoverNote =
+          errors.length > 0
+            ? `Fallback auf ${modelName} (zuvor: ${errors.slice(0, 2).join(" | ")})`
+            : null;
+
+        return { modelUsed: modelName, rawText: text, failoverNote };
       }
 
       const errBody = await res.text().catch(() => "");
@@ -789,7 +796,7 @@ async function handleAnalyze(request, env) {
   }
 
   try {
-    const { modelUsed, rawText } = await callGeminiWithFailover(
+    const { modelUsed, rawText, failoverNote } = await callGeminiWithFailover(
       env,
       [{ role: "user", parts }],
       { aiDepth }
@@ -810,6 +817,8 @@ async function handleAnalyze(request, env) {
       symbol: "XAGUSD",
       source,
       modelUsed,
+      aiDepth,
+      failoverNote: failoverNote || null,
       imageCount: images.length,
       imageLabels: images.map((i) => i.label),
       images: images.map(({ timeframe, title, label, thumbnail }) => ({
@@ -1421,7 +1430,7 @@ async function handleAnalyzeLive(request, env) {
       });
     }
 
-    const { modelUsed, rawText } = await callGeminiWithFailover(
+    const { modelUsed, rawText, failoverNote } = await callGeminiWithFailover(
       env,
       [{ role: "user", parts }],
       { aiDepth }
@@ -1465,6 +1474,7 @@ async function handleAnalyzeLive(request, env) {
       liveMetrics,
       analysisMode,
       aiDepth,
+      failoverNote: failoverNote || null,
       dataProvider: liveSnapshot.provider || "Live OHLC",
       note,
       usedPreviousContext: Boolean(previousContext),

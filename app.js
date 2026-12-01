@@ -1015,11 +1015,20 @@ function renderActiveEntry() {
     .map((tf) => `<span class="pill pill-muted">${escapeHtml(tf)}</span>`)
     .join("");
 
+  const deepBadge =
+    entry.aiDepth === "deep"
+      ? `<span class="pill pill-gold ${entry.failoverNote ? "has-tooltip" : ""}" ${
+          entry.failoverNote
+            ? `tabindex="0" data-tooltip="${escapeHtml(entry.failoverNote)}"`
+            : ""
+        }>🧠 Tief${entry.failoverNote ? " (Fallback ⓘ)" : ""}</span>`
+      : "";
+
   el.resultBadges.innerHTML = `
     <span class="pill pill-silver">XAGUSD</span>
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
     <span class="pill pill-accent">${escapeHtml(sourceLabel(entry.source))}</span>
-    ${entry.aiDepth === "deep" ? `<span class="pill pill-gold">🧠 Tief</span>` : ""}
+    ${deepBadge}
     ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
     ${tfBadges}
   `;
