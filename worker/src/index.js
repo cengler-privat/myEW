@@ -1124,19 +1124,23 @@ async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
     return cached.bars;
   }
 
-  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(
-    "XAG/USD"
-  )}&interval=${encodeURIComponent(interval)}&outputsize=${outputsize}&format=JSON&apikey=${encodeURIComponent(
-    apiKey
-  )}`;
+  const cleanKey = String(apiKey || "").trim();
+  const url = `https://api.twelvedata.com/time_series?symbol=XAG/USD&interval=${encodeURIComponent(
+    interval
+  )}&outputsize=${outputsize}&format=JSON&apikey=${encodeURIComponent(cleanKey)}`;
 
   const res = await fetchWithTimeout(url, { method: "GET" }, TWELVEDATA_TIMEOUT_MS);
-  if (!res.ok) {
-    throw new Error(`Twelve Data HTTP ${res.status} für ${interval}`);
+  const rawBody = await res.text().catch(() => "");
+  let data = null;
+  try {
+    data = JSON.parse(rawBody);
+  } catch {
+    data = null;
   }
-  const data = await res.json();
-  if (data?.status === "error") {
-    throw new Error(`Twelve Data Fehler (${interval}): ${data.message || "Unbekannter Fehler"}`);
+
+  if (!res.ok || data?.status === "error") {
+    const detail = data?.message || rawBody.slice(0, 200) || `HTTP ${res.status}`;
+    throw new Error(`Twelve Data (${interval}, HTTP ${res.status}): ${detail}`);
   }
   if (!Array.isArray(data?.values) || data.values.length === 0) {
     throw new Error(`Keine OHLC-Daten von Twelve Data für ${interval} erhalten.`);
