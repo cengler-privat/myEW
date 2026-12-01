@@ -874,11 +874,13 @@ async function handleAnalyze(request, env) {
   }
 
   try {
+    const tStart = Date.now();
     const { modelUsed, rawText, failoverNote, trace } = await callGeminiWithFailover(
       env,
       [{ role: "user", parts }],
       { aiDepth }
     );
+    const durationMs = Date.now() - tStart;
 
     const parsedJson = extractJsonObject(rawText);
     const analysis = normalizeAnalysis(parsedJson);
@@ -896,6 +898,7 @@ async function handleAnalyze(request, env) {
       source,
       modelUsed,
       aiDepth,
+      durationMs,
       failoverNote: failoverNote || null,
       imageCount: images.length,
       imageLabels: images.map((i) => i.label),
@@ -1525,6 +1528,7 @@ async function handleAnalyzeLive(request, env) {
       [{ role: "user", parts }],
       { aiDepth }
     );
+    const durationMs = Date.now() - tLive0;
     const parsedJson = extractJsonObject(rawText);
     const analysis = normalizeAnalysis(parsedJson);
 
@@ -1564,6 +1568,7 @@ async function handleAnalyzeLive(request, env) {
       liveMetrics,
       analysisMode,
       aiDepth,
+      durationMs,
       failoverNote: failoverNote || null,
       dataProvider: liveSnapshot.provider || "Live OHLC",
       note,

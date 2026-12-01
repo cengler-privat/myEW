@@ -1102,10 +1102,14 @@ function renderActiveEntry() {
     ${tfBadges}
   `;
 
+  const durationStr =
+    Number.isFinite(Number(entry.durationMs)) && Number(entry.durationMs) > 0
+      ? ` · Dauer: ${(Number(entry.durationMs) / 1000).toFixed(1).replace(".", ",")} s`
+      : "";
   el.resultTitle.textContent = a.counts?.[0]?.wavePhase || "XAGUSD Elliott-Wellen-Analyse";
-  el.resultMeta.textContent = `${formatDateTime(entry.createdAt)} · ${entry.imageCount || 1} Chart(s) · Modell: ${
+  el.resultMeta.textContent = `${formatDateTime(entry.createdAt)} · Modell: ${
     entry.modelUsed || "Gemini"
-  }${entry.note ? ` · Notiz: „${entry.note}“` : ""}`;
+  }${durationStr}${entry.note ? ` · Notiz: „${entry.note}“` : ""}`;
   el.resultPrice.textContent = formatPrice(a.detectedPrice);
   el.resultPriceTime.textContent = formatTimeHms(entry.createdAt);
   el.resultSummary.textContent = a.summary || "Keine Zusammenfassung vorhanden.";
