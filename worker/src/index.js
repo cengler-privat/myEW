@@ -29,10 +29,10 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 let memoryModelsCache = { fetchedAt: 0, models: [] };
 let memoryLastWorkingModel = null;
 const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
-const OHLC_CACHE_TTL_MS = 120_000; // 2 Minuten Cache schont das Twelve-Data-Limit
-const LIVE_COOLDOWN_MS = 65_000;   // 65 Sekunden Cooldown zwischen Live-Analysen (8 Credits/Min)
-const TWELVEDATA_TIMEOUT_MS = 12_000;
-const DEFAULT_LIVE_TIMEFRAMES = ["15min", "1h", "4h"];
+const OHLC_CACHE_TTL_MS = 30_000;  // 30 Sekunden Cache pro Timeframe
+const LIVE_COOLDOWN_MS = 30_000;   // 30 Sekunden Cooldown zwischen Live-Analysen
+const LIVE_FEED_TIMEOUT_MS = 12_000;
+const DEFAULT_LIVE_TIMEFRAMES = ["15m", "1h", "4h"];
 
 // ---------------------------------------------------------------------------
 // CORS & HTTP Helpers
@@ -1117,19 +1117,30 @@ export function computeIndicatorsForSeries(bars) {
   };
 }
 
-async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
+async function fetchBiquoteSeries(interval, limit = 90) {
+  const normInterval = normalizeLiveTfLabel(interval);
   const now = Date.now();
-  const cached = memoryOhlcCache.get(interval);
+  const cached = memoryOhlcCache.get(normInterval);
   if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS) {
     return cached.bars;
   }
 
-  const cleanKey = String(apiKey || "").trim();
-  const url = `https://api.twelvedata.com/time_series?symbol=XAG/USD&interval=${encodeURIComponent(
-    interval
-  )}&outputsize=${outputsize}&format=JSON&apikey=${encodeURIComponent(cleanKey)}`;
+  const url = `https://biquote.io/api/XAGUSD/ohlc?interval=${encodeURIComponent(
+    normInterval
+  )}&limit=${limit}`;
 
-  const res = await fetchWithTimeout(url, { method: "GET" }, TWELVEDATA_TIMEOUT_MS);
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "SilberEWPilot/1.0",
+      },
+    },
+    LIVE_FEED_TIMEOUT_MS
+  );
+
   const rawBody = await res.text().catch(() => "");
   let data = null;
   try {
@@ -1138,18 +1149,18 @@ async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
     data = null;
   }
 
-  if (!res.ok || data?.status === "error") {
-    const detail = data?.message || rawBody.slice(0, 200) || `HTTP ${res.status}`;
-    throw new Error(`Twelve Data (${interval}, HTTP ${res.status}): ${detail}`);
+  if (!res.ok) {
+    const detail = data?.message || data?.error || rawBody.slice(0, 180) || `HTTP ${res.status}`;
+    throw new Error(`Biquote XAGUSD (${normInterval}, HTTP ${res.status}): ${detail}`);
   }
-  if (!Array.isArray(data?.values) || data.values.length === 0) {
-    throw new Error(`Keine OHLC-Daten von Twelve Data für ${interval} erhalten.`);
+  if (!Array.isArray(data?.bars) || data.bars.length === 0) {
+    throw new Error(`Keine OHLC-Daten von Biquote für XAGUSD (${normInterval}) erhalten.`);
   }
 
-  // Twelve Data liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste)
-  const bars = data.values
+  // Biquote liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste)
+  const bars = data.bars
     .map((v) => ({
-      datetime: String(v.datetime || ""),
+      datetime: String(v.openTime || "").replace("T", " ").replace("Z", ""),
       open: Number(v.open),
       high: Number(v.high),
       low: Number(v.low),
@@ -1166,37 +1177,36 @@ async function fetchTwelveDataSeries(apiKey, interval, outputsize = 90) {
     .reverse();
 
   if (bars.length < 20) {
-    throw new Error(`Zu wenige gültige Kerzen für ${interval} (${bars.length}).`);
+    throw new Error(`Zu wenige gültige XAGUSD-Kerzen für ${normInterval} (${bars.length}).`);
   }
 
-  memoryOhlcCache.set(interval, { fetchedAt: now, bars });
+  memoryOhlcCache.set(normInterval, { fetchedAt: now, bars });
   return bars;
 }
 
-async function fetchLiveXagSnapshot(env, requestedTimeframes) {
-  const allowed = new Set(["1min", "5min", "15min", "30min", "1h", "4h", "1day"]);
-  const intervals =
-    Array.isArray(requestedTimeframes) && requestedTimeframes.length > 0
-      ? requestedTimeframes.filter((tf) => allowed.has(tf)).slice(0, 4)
-      : DEFAULT_LIVE_TIMEFRAMES;
+async function fetchLiveXagSnapshot(requestedTimeframes) {
+  const allowed = new Set(["1m", "5m", "15m", "30m", "1h", "4h", "1d"]);
+  const normalized = Array.isArray(requestedTimeframes)
+    ? requestedTimeframes.map((tf) => normalizeLiveTfLabel(tf)).filter((tf) => allowed.has(tf))
+    : [];
 
-  const finalIntervals = intervals.length > 0 ? intervals : DEFAULT_LIVE_TIMEFRAMES;
+  const finalIntervals = normalized.length > 0 ? normalized.slice(0, 4) : DEFAULT_LIVE_TIMEFRAMES;
 
-  // Sequenzieller Abruf über Twelve Data (XAG/USD Spot) – schont per-second Rate-Limits
-  const results = [];
-  for (const interval of finalIntervals) {
-    const bars = await fetchTwelveDataSeries(env.TWELVEDATA_API_KEY, interval, 90);
-    results.push({
-      interval,
-      label: normalizeLiveTfLabel(interval),
-      metrics: computeIndicatorsForSeries(bars),
-    });
-  }
+  const results = await Promise.all(
+    finalIntervals.map(async (interval) => {
+      const bars = await fetchBiquoteSeries(interval, 90);
+      return {
+        interval,
+        label: interval,
+        metrics: computeIndicatorsForSeries(bars),
+      };
+    })
+  );
 
   return {
     fetchedAt: new Date().toISOString(),
     symbol: "XAGUSD",
-    provider: "Twelve Data (XAG/USD Spot)",
+    provider: "Biquote (XAGUSD Spot)",
     livePrice: results[0]?.metrics?.lastClose ?? null,
     series: results,
   };
@@ -1301,18 +1311,6 @@ async function handleAnalyzeLive(request, env) {
       env
     );
   }
-  if (!env.TWELVEDATA_API_KEY) {
-    return jsonResponse(
-      {
-        ok: false,
-        error:
-          "Live-Daten nicht aktiviert: Bitte Secret TWELVEDATA_API_KEY im Worker setzen (twelvedata.com).",
-      },
-      500,
-      request,
-      env
-    );
-  }
 
   let body = {};
   try {
@@ -1335,7 +1333,7 @@ async function handleAnalyzeLive(request, env) {
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
 
   try {
-    const liveSnapshot = await fetchLiveXagSnapshot(env, body?.timeframes);
+    const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes);
     const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
 
     const parts = [{ text: promptText }];

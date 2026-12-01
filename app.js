@@ -6,7 +6,7 @@
 const STORAGE_KEY = "silber_ew_settings_v1";
 const CHAT_STORAGE_KEY = "silber_ew_chat_v1";
 const LIVE_COOLDOWN_KEY = "silber_ew_live_cooldown_v1";
-const DEFAULT_LIVE_COOLDOWN_MS = 65_000;
+const DEFAULT_LIVE_COOLDOWN_MS = 30_000;
 const MAX_CHAT_MESSAGES = 30;
 const SHARE_DB_NAME = "silber-ew-share-db";
 const SHARE_STORE_NAME = "shared-payload";
@@ -483,7 +483,7 @@ function updateAnalyzeButtonState() {
     el.liveAnalyzeLabel.textContent =
       qLen > 0
         ? "Analysiere Live-Daten + Croc-Chart(s)…"
-        : "Hole Twelve-Data-Kerzen (15m/1h/4h) & analysiere…";
+        : "Hole XAGUSD-Spot-Kerzen (15m/1h/4h) & analysiere…";
   } else if (remainingMs > 0) {
     el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
@@ -681,7 +681,7 @@ async function runLiveAnalysis() {
 
   try {
     const payload = {
-      timeframes: ["15min", "1h", "4h"],
+      timeframes: ["15m", "1h", "4h"],
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
         data: item.base64,
@@ -713,8 +713,8 @@ async function runLiveAnalysis() {
       startLiveCooldown(data.nextLiveAvailableAt || Date.now() + DEFAULT_LIVE_COOLDOWN_MS);
       showToast(
         data.entry.source === "live-hybrid"
-          ? "Hybrid-Analyse (Twelve Data + Croc-Chart) gespeichert."
-          : "XAGUSD Live-Analyse (Twelve Data 15m + 1h + 4h) abgeschlossen.",
+          ? "Hybrid-Analyse (XAGUSD Spot + Croc-Chart) gespeichert."
+          : "XAGUSD Live-Analyse (15m + 1h + 4h Spot) abgeschlossen.",
         "ok"
       );
       el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
