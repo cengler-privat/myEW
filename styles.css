@@ -587,6 +587,54 @@ kbd {
   margin-bottom: 14px;
 }
 
+.live-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.live-mode-btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 6px;
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.live-mode-btn strong {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.live-mode-btn span {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.live-mode-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.live-mode-btn.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.live-mode-btn.active span {
+  color: var(--accent);
+}
+
 .live-analyze-sub {
   margin-top: 6px;
   line-height: 1.4;

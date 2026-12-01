@@ -144,6 +144,20 @@
 
           <!-- Primary 1-Click Live OHLC / Hybrid CTA -->
           <div class="live-analyze-box">
+            <div id="liveModeGroup" class="live-mode-group" role="group" aria-label="Analyse-Zeitebenen wählen">
+              <button type="button" class="live-mode-btn" data-live-mode="intraday">
+                <strong>Intraday</strong>
+                <span>1m · 5m · 15m</span>
+              </button>
+              <button type="button" class="live-mode-btn active" data-live-mode="standard">
+                <strong>Standard</strong>
+                <span>15m · 1h · 4h</span>
+              </button>
+              <button type="button" class="live-mode-btn" data-live-mode="macro">
+                <strong>Big Picture</strong>
+                <span>1h · 4h · 1d</span>
+              </button>
+            </div>
             <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
               <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
               <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD (15m + 1h + 4h)</span>

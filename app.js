@@ -14,6 +14,11 @@ const MAX_QUEUE_IMAGES = 6;
 const MAX_IMAGE_DIM = 1600;
 const JPEG_QUALITY = 0.86;
 const LABEL_OPTIONS = ["Chart", "Weekly", "Daily", "4H", "1H", "15m", "5m"];
+const LIVE_MODES = {
+  intraday: { label: "Intraday", short: "1m + 5m + 15m", timeframes: ["1m", "5m", "15m"] },
+  standard: { label: "Standard", short: "15m + 1h + 4h", timeframes: ["15m", "1h", "4h"] },
+  macro: { label: "Big Picture", short: "1h + 4h + 1d", timeframes: ["1h", "4h", "1d"] },
+};
 
 // ---------------------------------------------------------------------------
 // State
@@ -29,6 +34,7 @@ const state = {
   tvHeight: 600,
   tvCollapsed: false,
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
+  liveMode: "standard", // "intraday" | "standard" | "macro"
   ewScenarioRank: 1,
   ewShowFibos: true,
   ewShowEma: true,
@@ -97,6 +103,7 @@ const el = {
   noteInput: document.getElementById("noteInput"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
   contextPreviewText: document.getElementById("contextPreviewText"),
+  liveModeGroup: document.getElementById("liveModeGroup"),
   liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
   liveAnalyzeLabel: document.getElementById("liveAnalyzeLabel"),
@@ -260,6 +267,9 @@ function loadSettings() {
     if (parsed.chartMode === "ew" || parsed.chartMode === "tv") {
       state.chartMode = parsed.chartMode;
     }
+    if (LIVE_MODES[parsed.liveMode]) {
+      state.liveMode = parsed.liveMode;
+    }
     if (typeof parsed.ewShowFibos === "boolean") {
       state.ewShowFibos = parsed.ewShowFibos;
     }
@@ -283,6 +293,7 @@ function saveSettings() {
       tvHeight: state.tvHeight,
       tvCollapsed: state.tvCollapsed,
       chartMode: state.chartMode,
+      liveMode: state.liveMode,
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
     })
@@ -507,6 +518,11 @@ function updateAnalyzeButtonState() {
   const configured = isConfigured();
   const qLen = state.queue.length;
   const remainingMs = getLiveCooldownRemainingMs();
+  const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
+
+  el.liveModeGroup.querySelectorAll("[data-live-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-live-mode") === state.liveMode);
+  });
 
   // 1-Klick Live-Analyse (funktioniert mit 0 Bildern oder hybrid mit Croc-3.0-Bildern)
   el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
@@ -514,14 +530,14 @@ function updateAnalyzeButtonState() {
   if (state.isAnalyzing) {
     el.liveAnalyzeLabel.textContent =
       qLen > 0
-        ? "Analysiere Live-Daten + Croc-Chart(s)…"
-        : "Hole XAGUSD-Spot-Kerzen (15m/1h/4h) & analysiere…";
+        ? `Analysiere ${modeCfg.label} (${modeCfg.short}) + Croc-Chart(s)…`
+        : `Hole ${modeCfg.short} Spot-Kerzen & analysiere…`;
   } else if (remainingMs > 0) {
     el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `⚡ Hybrid-Analyse: Live-Daten (15m/1h/4h) + ${qLen} Chart(s)`;
+    el.liveAnalyzeLabel.textContent = `⚡ Hybrid ${modeCfg.label} (${modeCfg.short}) + ${qLen} Chart(s)`;
   } else {
-    el.liveAnalyzeLabel.textContent = "⚡ Live-Analyse XAGUSD (15m + 1h + 4h)";
+    el.liveAnalyzeLabel.textContent = `⚡ Live-Analyse ${modeCfg.label} (${modeCfg.short})`;
   }
 
   // Reiner Vision-Fallback (nur sichtbar wenn Screenshots in der Queue liegen)
@@ -712,8 +728,10 @@ async function runLiveAnalysis() {
   updateAnalyzeButtonState();
 
   try {
+    const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
     const payload = {
-      timeframes: ["15m", "1h", "4h"],
+      analysisMode: state.liveMode,
+      timeframes: modeCfg.timeframes,
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
         data: item.base64,
@@ -1375,6 +1393,16 @@ function wireEventListeners() {
   });
 
   // Analyze & Sync
+  el.liveModeGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-live-mode]");
+    if (!btn) return;
+    const nextMode = btn.getAttribute("data-live-mode");
+    if (!LIVE_MODES[nextMode]) return;
+    state.liveMode = nextMode;
+    saveSettings();
+    updateAnalyzeButtonState();
+  });
+
   el.liveAnalyzeBtn.addEventListener("click", runLiveAnalysis);
   el.analyzeBtn.addEventListener("click", runAnalysis);
   el.syncBtn.addEventListener("click", () => syncHistory());

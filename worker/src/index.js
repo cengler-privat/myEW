@@ -1227,7 +1227,7 @@ async function fetchLiveXagSnapshot(requestedTimeframes) {
   };
 }
 
-function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas) {
+function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas, analysisMode = "standard") {
   const contextBlock = previousContext
     ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der Kurs eine Schlüsselmarke gebrochen hat):\n${
         typeof previousContext === "string"
@@ -1237,6 +1237,17 @@ function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMe
     : "\nKein vorheriger Kontext übergeben – erstelle eine frische Erstzählung.\n";
 
   const noteBlock = note ? `\nNOTIZ DES TRADERS:\n${note}\n` : "";
+
+  const modeInstructions =
+    analysisMode === "intraday"
+      ? `\nANALYSE-FOKUS: **INTRADAY / SUB-WELLEN-ZOOM (1m / 5m / 15m)**
+- Zoome gezielt in die **feine Unterwellenzählung** (Minuette / Subminuette, interne a-b-c / Triangle / i-ii-iii-iv-v) innerhalb der übergeordneten Wellenlage aus dem bisherigen Kontext.
+- Wähle **enge, präzise Intraday-Swing-Pivots (A, B, C)** aus dem 5m/15m-Chart, sodass die deterministischen Fibonacci-Level und die **Invalidierung** eng am aktuellen Kurs für konkretes Einstiegs- & Trigger-Timing liegen.\n`
+      : analysisMode === "macro"
+      ? `\nANALYSE-FOKUS: **BIG PICTURE / MAKRO-STRUKTUR (1h / 4h / 1d)**
+- Fokussiere dich auf die übergeordnete Tages- und Mehrtages-Wellenstruktur (Intermediate / Primary) sowie große Haupt-Swings (A, B, C) aus 4h/1d.\n`
+      : `\nANALYSE-FOKUS: **STANDARD MULTI-TIMEFRAME (15m / 1h / 4h)**
+- Führe eine Top-Down-Synthese (4h/1h für Hauptstruktur & Pivots, 15m für Sub-Wellen & Timing) durch.\n`;
 
   const hasImages = Array.isArray(imageMetas) && imageMetas.length > 0;
   const imagesBlock = hasImages
@@ -1267,8 +1278,7 @@ AUFGABE:
 Analysiere den aktuellen Silberpreis (**XAGUSD**, exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über die Zeitebenen ${liveSnapshot.series
     .map((s) => s.label)
     .join(", ")}.
-Führe eine strenge **Top-Down Multi-Timeframe-Synthese** durch (höheres Timeframe für übergeordnete Wellenstruktur & Haupt-Pivots, niedrigeres Timeframe für Sub-Wellen, Timing & enge Invalidierung).
-Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
+${modeInstructions}Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
 
 EXAKTE PIVOTS FÜR DETERMINISTISCHE FIBONACCI-BERECHNUNG:
 Nutze für jede Zählung die exakten Preise aus den OHLC-Daten / Swing-Pivots (3 Nachkommastellen):
@@ -1346,10 +1356,18 @@ async function handleAnalyzeLive(request, env) {
 
   const previousContext = body?.previousContext || null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
+  const rawMode = String(body?.analysisMode || "standard").toLowerCase();
+  const analysisMode = ["intraday", "standard", "macro"].includes(rawMode) ? rawMode : "standard";
 
   try {
     const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes);
-    const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
+    const promptText = buildLiveElliottWavePrompt(
+      liveSnapshot,
+      previousContext,
+      note,
+      images,
+      analysisMode
+    );
 
     const parts = [{ text: promptText }];
     for (const img of images) {
@@ -1399,6 +1417,7 @@ async function handleAnalyzeLive(request, env) {
         thumbnail: thumbnail || null,
       })),
       liveMetrics,
+      analysisMode,
       dataProvider: liveSnapshot.provider || "Live OHLC",
       note,
       usedPreviousContext: Boolean(previousContext),
