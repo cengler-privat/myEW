@@ -325,6 +325,12 @@ kbd {
   background: rgba(56, 189, 248, 0.14);
 }
 
+.menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
 .history-modal {
   max-width: 560px;
 }
