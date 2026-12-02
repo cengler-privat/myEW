@@ -31,6 +31,12 @@
         </div>
       </div>
 
+      <div class="header-live-ticker" id="headerLiveTicker" title="Aktueller XAGUSD Spot-Kurs (Aktualisierung alle 8 Sekunden)">
+        <span class="live-dot" aria-hidden="true"></span>
+        <strong id="headerLivePrice" class="header-live-price">—</strong>
+        <span id="headerLiveTime" class="header-live-time">--:--:--</span>
+      </div>
+
       <div class="topbar-actions">
         <button type="button" id="jumpChatBtn" class="btn btn-ghost btn-sm" title="Zum XAGUSD KI-Chat springen">
           💬 <span class="hide-xs">Chat</span>
@@ -48,30 +54,37 @@
       </div>
     </header>
 
-    <!-- Global Sticky Zoom-Leiste (steuert EW-Chart + Analyse-Ergebnis synchron) -->
-    <nav id="stickyZoomBar" class="sticky-zoom-bar" aria-label="Zoom-Ebene für Chart und Analyse">
-      <div class="sticky-zoom-left">
-        <span
-          class="sticky-zoom-label has-tooltip"
-          tabindex="0"
-          data-tooltip="Schaltet EW-Chart-Timeframe, Chart-Linien (Invalidierung/Ziele/Fibos) und die Top-3-Analyse synchron in 0 ms um."
-        >Ansicht ⓘ</span>
-        <div id="liveModeGroup" class="sticky-zoom-group" role="group" aria-label="Zoom-Ebene wählen">
-          <button type="button" class="sticky-zoom-btn" data-live-mode="intraday">
-            <strong>Intraday</strong>
-            <span>1m–15m</span>
-          </button>
-          <button type="button" class="sticky-zoom-btn active" data-live-mode="standard">
-            <strong>Standard</strong>
-            <span>15m–4h</span>
-          </button>
-          <button type="button" class="sticky-zoom-btn" data-live-mode="macro">
-            <strong>Big Picture</strong>
-            <span>1h–1d</span>
-          </button>
-        </div>
+    <!-- Global Sticky Zoom- & Szenario-Leiste (steuert EW-Chart + Analyse-Detail synchron) -->
+    <nav id="stickyZoomBar" class="sticky-zoom-bar" aria-label="Zoom-Ebene und Szenario für Chart und Analyse">
+      <div id="liveModeGroup" class="sticky-zoom-group" role="group" aria-label="Zoom-Ebene wählen">
+        <button type="button" class="sticky-zoom-btn" data-live-mode="intraday">
+          <strong>Intraday</strong>
+          <span>1m–15m</span>
+        </button>
+        <button type="button" class="sticky-zoom-btn active" data-live-mode="standard">
+          <strong>Standard</strong>
+          <span>15m–4h</span>
+        </button>
+        <button type="button" class="sticky-zoom-btn" data-live-mode="macro">
+          <strong>Big Picture</strong>
+          <span>1h–1d</span>
+        </button>
       </div>
-      <span id="zoomSyncBadge" class="pill pill-accent hide-xs">Chart + Analyse synchron</span>
+
+      <div id="ewScenarioGroup" class="sticky-scenario-group" role="group" aria-label="Szenario für Chart und Detail-Ansicht">
+        <button type="button" class="sticky-scenario-btn active" data-ew-rank="1">
+          <strong>Primär</strong>
+          <span class="scen-prob">—</span>
+        </button>
+        <button type="button" class="sticky-scenario-btn" data-ew-rank="2">
+          <strong>Alt #2</strong>
+          <span class="scen-prob">—</span>
+        </button>
+        <button type="button" class="sticky-scenario-btn" data-ew-rank="3">
+          <strong>Alt #3</strong>
+          <span class="scen-prob">—</span>
+        </button>
+      </div>
     </nav>
 
     <!-- Setup Hint Banner -->
@@ -123,11 +136,6 @@
           <!-- EW Overlay Controls (nur im EW-Chart-Modus sichtbar) -->
           <div id="ewOverlayBar" class="ew-overlay-bar">
             <div class="ew-overlay-left">
-              <div id="ewScenarioGroup" class="tv-tf-group" role="group" aria-label="EW-Szenario im Chart">
-                <button type="button" class="tv-tf-btn active" data-ew-rank="1">#1 Primär</button>
-                <button type="button" class="tv-tf-btn" data-ew-rank="2">#2 Alt</button>
-                <button type="button" class="tv-tf-btn" data-ew-rank="3">#3 Alt</button>
-              </div>
               <label class="ew-toggle-label">
                 <input type="checkbox" id="ewShowWaves" checked />
                 <span>Wellen</span>

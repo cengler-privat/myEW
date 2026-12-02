@@ -55,6 +55,8 @@ const state = {
   ewLiveTimestamp: null,
   ewLastOhlc: null,
   ewRefreshTimerId: null,
+  headerPriceTimerId: null,
+  lastHeaderPrice: null,
   lightboxZoom: 100,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
   isChatting: false,
@@ -79,6 +81,9 @@ const state = {
 
 const el = {
   syncStatusPill: document.getElementById("syncStatusPill"),
+  headerLiveTicker: document.getElementById("headerLiveTicker"),
+  headerLivePrice: document.getElementById("headerLivePrice"),
+  headerLiveTime: document.getElementById("headerLiveTime"),
   jumpChatBtn: document.getElementById("jumpChatBtn"),
   installPwaBtn: document.getElementById("installPwaBtn"),
   syncBtn: document.getElementById("syncBtn"),
@@ -583,53 +588,16 @@ function formatCountdown(ms) {
 }
 
 function getLiveCooldownRemainingMs() {
-  return Math.max(0, state.nextLiveAvailableAt - Date.now());
+  return 0;
 }
 
-function startLiveCooldown(untilTimestamp) {
-  const ts = Number(untilTimestamp) || 0;
-  state.nextLiveAvailableAt = ts;
-  try {
-    if (ts > Date.now()) {
-      localStorage.setItem(LIVE_COOLDOWN_KEY, String(ts));
-    } else {
-      localStorage.removeItem(LIVE_COOLDOWN_KEY);
-    }
-  } catch {
-    // ignore
-  }
-
-  if (state.liveCooldownTimerId) {
-    clearInterval(state.liveCooldownTimerId);
-    state.liveCooldownTimerId = null;
-  }
-
-  updateAnalyzeButtonState();
-
-  if (getLiveCooldownRemainingMs() > 0) {
-    state.liveCooldownTimerId = setInterval(() => {
-      if (getLiveCooldownRemainingMs() <= 0) {
-        clearInterval(state.liveCooldownTimerId);
-        state.liveCooldownTimerId = null;
-        state.nextLiveAvailableAt = 0;
-        try {
-          localStorage.removeItem(LIVE_COOLDOWN_KEY);
-        } catch {
-          // ignore
-        }
-      }
-      updateAnalyzeButtonState();
-    }, 1000);
-  }
+function startLiveCooldown() {
+  // Cooldown-Sperre entfernt – Analysen sind jederzeit sofort wieder möglich
 }
 
 function restoreLiveCooldown() {
   try {
-    const raw = localStorage.getItem(LIVE_COOLDOWN_KEY);
-    const ts = Number(raw);
-    if (Number.isFinite(ts) && ts > Date.now()) {
-      startLiveCooldown(ts);
-    }
+    localStorage.removeItem(LIVE_COOLDOWN_KEY);
   } catch {
     // ignore
   }
@@ -1125,14 +1093,46 @@ function getActiveScaleAnalysis(entry) {
   return entry.analysis;
 }
 
+function updateStickyScenarioButtons(counts = []) {
+  el.ewScenarioGroup.querySelectorAll("[data-ew-rank]").forEach((btn) => {
+    const rank = Number(btn.getAttribute("data-ew-rank"));
+    const count = counts.find((c) => c.rank === rank) || null;
+    const probEl = btn.querySelector(".scen-prob");
+
+    btn.classList.remove("bias-bull", "bias-bear", "bias-neutral");
+    btn.classList.toggle("active", rank === state.ewScenarioRank);
+
+    if (count) {
+      btn.disabled = false;
+      if (count.bias === "bullish") btn.classList.add("bias-bull");
+      else if (count.bias === "bearish") btn.classList.add("bias-bear");
+      else btn.classList.add("bias-neutral");
+      if (probEl) probEl.textContent = `${count.probability}%`;
+      btn.title = `${count.wavePhase} (${biasLabel(count.bias)}, ${count.probability}%)`;
+    } else {
+      btn.disabled = counts.length > 0;
+      if (probEl) probEl.textContent = "—";
+      btn.title = "";
+    }
+  });
+}
+
 function renderActiveEntry() {
   const entry = state.history.find((i) => i.id === state.activeEntryId);
   const a = getActiveScaleAnalysis(entry);
   if (!entry || !a) {
+    updateStickyScenarioButtons([]);
     el.resultSection.classList.add("hidden");
     el.emptyResultState.classList.remove("hidden");
     return;
   }
+
+  const counts = a.counts || [];
+  const selectedCount = counts.find((c) => c.rank === state.ewScenarioRank) || counts[0] || null;
+  if (selectedCount && selectedCount.rank !== state.ewScenarioRank) {
+    state.ewScenarioRank = selectedCount.rank;
+  }
+  updateStickyScenarioButtons(counts);
 
   const modeCfg = LIVE_MODES[state.liveMode] || LIVE_MODES.standard;
   const isMultiScale = Boolean(entry.analysis?.scales);
@@ -1181,7 +1181,8 @@ function renderActiveEntry() {
   renderQueue();
   updateEwChartOverlays();
 
-  el.countsContainer.innerHTML = (a.counts || [])
+  const visibleCounts = selectedCount ? [selectedCount] : [];
+  el.countsContainer.innerHTML = visibleCounts
     .map((count) => {
       const rankLabel =
         count.rank === 1 ? "Primär (#1)" : count.rank === 2 ? "Alternative #2" : "Alternative #3";
@@ -1758,6 +1759,7 @@ function wireEventListeners() {
     closeSettingsModal();
     showToast("Einstellungen gespeichert.", "ok");
     if (isConfigured()) {
+      startHeaderPriceTicker();
       await syncHistory();
       if (state.chartMode === "ew" && !state.tvCollapsed) {
         loadEwChartData(true);
@@ -1852,8 +1854,9 @@ function wireEventListeners() {
 
   el.ewScenarioGroup.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-ew-rank]");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     state.ewScenarioRank = Number(btn.getAttribute("data-ew-rank")) || 1;
+    renderActiveEntry();
     updateEwChartOverlays();
   });
 
@@ -2670,6 +2673,68 @@ function toggleVoiceInput() {
 }
 
 // ---------------------------------------------------------------------------
+// Header Live-Kurs Ticker (alle 8 Sekunden)
+// ---------------------------------------------------------------------------
+
+async function fetchHeaderLivePrice() {
+  if (!isConfigured()) {
+    el.headerLivePrice.textContent = "—";
+    el.headerLiveTime.textContent = "--:--:--";
+    return;
+  }
+  try {
+    const data = await apiFetch("/price", { method: "GET" });
+    const price = Number(data?.price);
+    if (!Number.isFinite(price) || price <= 0) return;
+
+    const prev = state.lastHeaderPrice;
+    el.headerLivePrice.textContent = formatPrice(price);
+    el.headerLiveTime.textContent = formatTimeHms(new Date());
+    el.headerLivePrice.classList.remove("tick-up", "tick-down");
+    if (prev !== null && price !== prev) {
+      el.headerLivePrice.classList.add(price > prev ? "tick-up" : "tick-down");
+    }
+    state.lastHeaderPrice = price;
+
+    // Live-Kurs auch direkt in EW-Chart & Invalidierungs-Abstand einspeisen
+    state.ewLivePrice = price;
+    state.ewLiveTimestamp = new Date();
+    if (
+      state.ewCandleSeries &&
+      Array.isArray(state.ewLastOhlc?.bars) &&
+      state.ewLastOhlc.bars.length > 0
+    ) {
+      const lastBar = state.ewLastOhlc.bars[state.ewLastOhlc.bars.length - 1];
+      lastBar.close = price;
+      lastBar.high = Math.max(lastBar.high, price);
+      lastBar.low = Math.min(lastBar.low, price);
+      try {
+        state.ewCandleSeries.update(lastBar);
+      } catch {
+        // ignore if chart not ready
+      }
+    }
+    updateEwChartOverlays();
+  } catch {
+    // Ticker-Fehler stillschweigend ignorieren, beim nächsten 8s-Intervall erneut versuchen
+  }
+}
+
+function startHeaderPriceTicker() {
+  if (state.headerPriceTimerId) {
+    clearInterval(state.headerPriceTimerId);
+    state.headerPriceTimerId = null;
+  }
+  if (!isConfigured()) return;
+  fetchHeaderLivePrice();
+  state.headerPriceTimerId = setInterval(() => {
+    if (!document.hidden && isConfigured()) {
+      fetchHeaderLivePrice();
+    }
+  }, 8_000);
+}
+
+// ---------------------------------------------------------------------------
 // Service Worker & Bootstrap
 // ---------------------------------------------------------------------------
 
@@ -2713,6 +2778,7 @@ async function init() {
   }
 
   if (isConfigured()) {
+    startHeaderPriceTicker();
     await syncHistory(targetEntryId);
   }
 

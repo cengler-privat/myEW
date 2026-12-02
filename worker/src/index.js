@@ -31,8 +31,10 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 let memoryModelsCache = { fetchedAt: 0, rawList: [] };
 let memoryLastWorkingModel = { fast: null, deep: null };
 const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
-const OHLC_CACHE_TTL_MS = 30_000;  // 30 Sekunden Cache pro Timeframe
-const LIVE_COOLDOWN_MS = 30_000;   // 30 Sekunden Cooldown zwischen Live-Analysen
+let memoryPriceCache = { fetchedAt: 0, data: null };
+const OHLC_CACHE_TTL_MS = 20_000;  // 20 Sekunden Cache pro Timeframe
+const PRICE_CACHE_TTL_MS = 5_000;  // 5 Sekunden Cache für 10s-Live-Ticker im Header
+const LIVE_COOLDOWN_MS = 0;        // Keine künstliche Sperre mehr nach Analyse
 const LIVE_FEED_TIMEOUT_MS = 12_000;
 const DEFAULT_LIVE_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
@@ -1677,6 +1679,55 @@ async function handleAnalyzeLive(request, env) {
   }
 }
 
+async function handleGetPrice(request, env) {
+  const now = Date.now();
+  if (memoryPriceCache.data && now - memoryPriceCache.fetchedAt < PRICE_CACHE_TTL_MS) {
+    return jsonResponse(memoryPriceCache.data, 200, request, env);
+  }
+
+  try {
+    const url = "https://biquote.io/api/XAGUSD/ohlc?interval=1m&limit=2";
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: { Accept: "application/json", "User-Agent": "SilberEWPilot/1.0" },
+      },
+      8_000
+    );
+    if (!res.ok) {
+      throw new Error(`Biquote Price HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const latest = Array.isArray(data?.bars) ? data.bars[0] : null;
+    const prev = Array.isArray(data?.bars) ? data.bars[1] : null;
+    const price = Number(latest?.close);
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new Error("Kein gültiger XAGUSD-Kurs erhalten.");
+    }
+    const prevClose = Number(prev?.close);
+    const payload = {
+      ok: true,
+      symbol: "XAGUSD",
+      price: roundSilver(price),
+      open: Number.isFinite(Number(latest?.open)) ? roundSilver(Number(latest.open)) : roundSilver(price),
+      high: Number.isFinite(Number(latest?.high)) ? roundSilver(Number(latest.high)) : roundSilver(price),
+      low: Number.isFinite(Number(latest?.low)) ? roundSilver(Number(latest.low)) : roundSilver(price),
+      prevClose: Number.isFinite(prevClose) && prevClose > 0 ? roundSilver(prevClose) : null,
+      timestamp: new Date().toISOString(),
+    };
+    memoryPriceCache = { fetchedAt: now, data: payload };
+    return jsonResponse(payload, 200, request, env);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Live-Kurs konnte nicht geladen werden." },
+      502,
+      request,
+      env
+    );
+  }
+}
+
 async function handleGetOhlc(request, env) {
   const url = new URL(request.url);
   const rawInterval = url.searchParams.get("interval") || "1h";
@@ -1791,6 +1842,10 @@ export default {
 
     if (request.method === "GET" && pathname === "/ohlc") {
       return handleGetOhlc(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/price") {
+      return handleGetPrice(request, env);
     }
 
     const deleteMatch = pathname.match(/^\/history\/([^/]+)$/);

@@ -159,7 +159,49 @@ kbd {
   flex-shrink: 0;
 }
 
-/* Global Sticky Zoom Bar */
+/* Header Live-Kurs Ticker */
+.header-live-ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(11, 18, 32, 0.9);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bull);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+}
+
+.header-live-price {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--silver);
+  letter-spacing: -0.01em;
+  transition: color 0.2s ease;
+}
+
+.header-live-price.tick-up {
+  color: var(--bull);
+}
+
+.header-live-price.tick-down {
+  color: var(--bear);
+}
+
+.header-live-time {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Global Sticky Zoom- & Szenario-Bar */
 .sticky-zoom-bar {
   position: sticky;
   top: 72px;
@@ -167,10 +209,11 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
   margin-bottom: 14px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
@@ -178,33 +221,22 @@ kbd {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
-.sticky-zoom-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.sticky-zoom-label {
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  cursor: help;
-  white-space: nowrap;
-}
-
 .sticky-zoom-group {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 5px;
-  flex: 1 1 auto;
-  max-width: 440px;
+  flex: 1 1 280px;
 }
 
-.sticky-zoom-btn {
+.sticky-scenario-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  flex: 1 1 280px;
+}
+
+.sticky-zoom-btn,
+.sticky-scenario-btn {
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -217,21 +249,24 @@ kbd {
   justify-content: center;
   gap: 5px;
   flex-wrap: wrap;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.sticky-zoom-btn strong {
-  font-size: 0.8rem;
+.sticky-zoom-btn strong,
+.sticky-scenario-btn strong {
+  font-size: 0.79rem;
   font-weight: 700;
 }
 
-.sticky-zoom-btn span {
+.sticky-zoom-btn span,
+.sticky-scenario-btn span {
   font-family: var(--font-mono);
-  font-size: 0.69rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
 }
 
-.sticky-zoom-btn:hover {
+.sticky-zoom-btn:hover,
+.sticky-scenario-btn:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
@@ -244,6 +279,56 @@ kbd {
 
 .sticky-zoom-btn.active span {
   color: var(--accent);
+}
+
+/* Scenario Bias Colors */
+.sticky-scenario-btn.bias-bull {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.sticky-scenario-btn.bias-bull span {
+  color: #6ee7b7;
+}
+
+.sticky-scenario-btn.bias-bull.active {
+  border-color: var(--bull);
+  background: rgba(16, 185, 129, 0.22);
+  color: #ecfdf5;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35);
+}
+
+.sticky-scenario-btn.bias-bear {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.sticky-scenario-btn.bias-bear span {
+  color: #fda4af;
+}
+
+.sticky-scenario-btn.bias-bear.active {
+  border-color: var(--bear);
+  background: rgba(244, 63, 94, 0.22);
+  color: #fff1f2;
+  box-shadow: 0 0 0 1px rgba(244, 63, 94, 0.35);
+}
+
+.sticky-scenario-btn.bias-neutral {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.sticky-scenario-btn.bias-neutral.active {
+  border-color: var(--silver);
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--text-primary);
+}
+
+.sticky-scenario-btn.active:not(.bias-bull):not(.bias-bear):not(.bias-neutral) {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--text-primary);
 }
 
 /* Pills */
