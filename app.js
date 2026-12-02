@@ -1096,6 +1096,7 @@ function toggleSymbolDropdown() {
   el.symbolDropdown.classList.toggle("hidden", isOpen);
   el.symbolSwitcherBtn?.setAttribute("aria-expanded", String(!isOpen));
   if (!isOpen) {
+    renderSymbolDropdown();
     refreshFavoritePrices();
   }
 }

@@ -2657,18 +2657,38 @@ kbd {
 
 .brand-badge.has-web-icon,
 .symbol-opt-badge.has-web-icon {
-  background: #ffffff;
-  padding: 2px;
+  background: transparent;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .asset-icon-img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  border-radius: inherit;
+  object-fit: cover;
+  border-radius: 50%;
   display: block;
+}
+
+.symbol-dropdown-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.symbol-dropdown-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.symbol-dropdown-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.symbol-dropdown-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
 }
 
 .symbol-switcher-btn:disabled {
