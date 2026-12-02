@@ -2641,3 +2641,163 @@ kbd {
   border-color: rgba(244, 63, 94, 0.65);
   color: #fecdd3;
 }
+
+/* -------------------------------------------------------------------------
+   Header-Kurs größer, echte Web-Asset-Icons, Stop-Button & Favoriten-Reorder
+   ------------------------------------------------------------------------- */
+.live-ring-inner {
+  padding: 3px 13px;
+}
+
+.header-live-price {
+  font-size: 1.04rem;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+}
+
+.brand-badge.has-web-icon,
+.symbol-opt-badge.has-web-icon {
+  background: #0f172a;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.asset-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
+
+.symbol-switcher-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Tooltip in Modal-Headern nach unten öffnen (nie abgeschnitten!) */
+.modal-header .has-tooltip::after {
+  bottom: auto;
+  top: calc(100% + 10px);
+  left: -8px;
+  transform: translateY(-4px);
+  max-width: min(300px, 76vw);
+  z-index: 300;
+}
+
+.modal-header .has-tooltip:hover::after,
+.modal-header .has-tooltip:focus-visible::after {
+  transform: translateY(0);
+}
+
+/* Verlauf-Header Layout */
+.history-modal-header {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.history-header-left,
+.history-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Live-Analyse + Stop-Button Zeile */
+.live-analyze-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.live-analyze-row .analyze-ring-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+  font-weight: 700;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn-stop:hover {
+  background: rgba(244, 63, 94, 0.28);
+  border-color: #fb7185;
+  color: #ffffff;
+}
+
+.btn-stop:active {
+  transform: scale(0.97);
+}
+
+/* Favoriten: Live-Kurs & Drag/Reorder */
+.fav-drag-handle {
+  cursor: grab;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  padding: 2px 3px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.fav-drag-handle:active {
+  cursor: grabbing;
+}
+
+.fav-row.dragging {
+  opacity: 0.45;
+}
+
+.fav-row.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.5);
+}
+
+.fav-live-price {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--silver);
+  white-space: nowrap;
+}
+
+.fav-move-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.fav-move-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.fav-move-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}

@@ -267,12 +267,23 @@
           <!-- Hidden legacy preview target (kept for tooltip sync) -->
           <span id="contextPreviewText" class="sr-only"></span>
 
-          <!-- Primary 1-Click Live OHLC / Hybrid CTA (mit umlaufendem Conic-Gradient während Analyse) -->
+          <!-- Primary 1-Click Live OHLC / Hybrid CTA (mit umlaufendem Conic-Gradient während Analyse + Stop-Button) -->
           <div class="live-analyze-box">
-            <div id="liveAnalyzeRing" class="analyze-ring-wrap">
-              <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
-                <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-                <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD</span>
+            <div class="live-analyze-row">
+              <div id="liveAnalyzeRing" class="analyze-ring-wrap">
+                <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
+                  <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
+                  <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                id="stopAnalyzeBtn"
+                class="btn btn-stop hidden"
+                title="Laufende Analyse sofort abbrechen"
+                aria-label="Analyse abbrechen"
+              >
+                ⏹ Stop
               </button>
             </div>
             <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
@@ -471,13 +482,13 @@
   <!-- Verlauf Popup Modal (über Burger-Menü) -->
   <div id="historyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="historyHeading">
     <div class="modal history-modal">
-      <div class="modal-header">
-        <div class="title-with-tip">
-          <h2 id="historyHeading">Verlauf</h2>
+      <div class="modal-header history-modal-header">
+        <div class="title-with-tip history-header-left">
           <div id="historyFilterGroup" class="tv-tf-group" role="group" aria-label="Verlauf filtern">
-            <button type="button" class="tv-tf-btn active" data-history-filter="current" id="historyFilterCurrentBtn">XAGUSD</button>
             <button type="button" class="tv-tf-btn" data-history-filter="all">Alle</button>
+            <button type="button" class="tv-tf-btn active" data-history-filter="current" id="historyFilterCurrentBtn">XAGUSD</button>
           </div>
+          <h2 id="historyHeading" class="sr-only">Verlauf</h2>
           <button
             type="button"
             class="info-tip has-tooltip"
@@ -485,17 +496,17 @@
             data-tooltip="Cloud-Synchronisation via Cloudflare KV zwischen MacBook &amp; Smartphone."
           >ⓘ</button>
         </div>
-        <button type="button" id="closeHistoryModalBtn" class="btn-icon" aria-label="Schließen">✕</button>
-      </div>
-      <div class="modal-body">
-        <div id="historyActionsBar" class="history-actions-bar hidden">
-          <button type="button" id="clearSymbolHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle">
-            🗑 <span id="clearSymbolHistoryLabel">XAGUSD leeren</span>
+        <div class="history-header-right">
+          <button type="button" id="clearSymbolHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle hidden" title="Verlauf für dieses Symbol löschen">
+            🗑 <span id="clearSymbolHistoryLabel">XAGUSD</span>
           </button>
-          <button type="button" id="clearAllHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle">
+          <button type="button" id="clearAllHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle hidden" title="Kompletten Verlauf löschen">
             🗑 Alle löschen
           </button>
+          <button type="button" id="closeHistoryModalBtn" class="btn-icon" aria-label="Schließen">✕</button>
         </div>
+      </div>
+      <div class="modal-body">
         <div id="historyList" class="history-list">
           <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
         </div>
