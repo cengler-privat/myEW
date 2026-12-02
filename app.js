@@ -83,8 +83,7 @@ const el = {
   syncStatusPill: document.getElementById("syncStatusPill"),
   headerLiveTicker: document.getElementById("headerLiveTicker"),
   headerLivePrice: document.getElementById("headerLivePrice"),
-  headerLiveTime: document.getElementById("headerLiveTime"),
-  jumpChatBtn: document.getElementById("jumpChatBtn"),
+  openChatModalBtn: document.getElementById("openChatModalBtn"),
   installPwaBtn: document.getElementById("installPwaBtn"),
   syncBtn: document.getElementById("syncBtn"),
   syncIcon: document.getElementById("syncIcon"),
@@ -139,7 +138,6 @@ const el = {
   resultPriceTime: document.getElementById("resultPriceTime"),
   resultSummary: document.getElementById("resultSummary"),
   resultLiveMetrics: document.getElementById("resultLiveMetrics"),
-  resultSnapshots: document.getElementById("resultSnapshots"),
   resultIndicators: document.getElementById("resultIndicators"),
   countsContainer: document.getElementById("countsContainer"),
   resultContextUpdate: document.getElementById("resultContextUpdate"),
@@ -173,7 +171,8 @@ const el = {
   lightboxZoomResetBtn: document.getElementById("lightboxZoomResetBtn"),
   closeLightboxBtn: document.getElementById("closeLightboxBtn"),
 
-  chatSection: document.getElementById("chatSection"),
+  chatModal: document.getElementById("chatModal"),
+  closeChatModalBtn: document.getElementById("closeChatModalBtn"),
   chatContextTooltipWrap: document.getElementById("chatContextTooltipWrap"),
   chatContextBadge: document.getElementById("chatContextBadge"),
   clearChatBtn: document.getElementById("clearChatBtn"),
@@ -1176,7 +1175,6 @@ function renderActiveEntry() {
   el.resultContextUpdate.textContent = a.contextUpdate || a.summary || "—";
 
   renderLiveMetrics(entry);
-  renderSnapshots(entry);
   renderIndicatorSignals(a.indicatorSignals);
   renderQueue();
   updateEwChartOverlays();
@@ -1469,6 +1467,20 @@ function renderHistory() {
 // Settings Modal
 // ---------------------------------------------------------------------------
 
+function openChatModal() {
+  el.chatModal.classList.remove("hidden");
+  updateChatContextUI();
+  renderChatMessages();
+  setTimeout(() => el.chatInput.focus(), 80);
+}
+
+function closeChatModal() {
+  el.chatModal.classList.add("hidden");
+  if (state.isRecording && state.recognition) {
+    state.recognition.stop();
+  }
+}
+
 function openSettingsModal() {
   el.workerUrlInput.value = state.workerUrl;
   el.appTokenInput.value = state.appToken;
@@ -1697,34 +1709,19 @@ function wireEventListeners() {
     }
   });
 
-  // Snapshot Lightbox (delegated)
-  el.resultSnapshots.addEventListener("click", (e) => {
-    const card = e.target.closest("[data-snapshot-idx]");
-    if (!card) return;
-    const idx = Number(card.getAttribute("data-snapshot-idx"));
-    const entry = state.history.find((i) => i.id === state.activeEntryId);
-    const img = entry?.images?.[idx];
-    if (img?.thumbnail) {
-      openLightbox(img.thumbnail, img.title || img.timeframe || "Chart-Vorschau");
-    }
-  });
-
-  el.resultSnapshots.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      const card = e.target.closest("[data-snapshot-idx]");
-      if (card) {
-        e.preventDefault();
-        card.click();
-      }
-    }
-  });
-
   el.closeLightboxBtn.addEventListener("click", closeLightbox);
   el.lightboxZoomInBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom + 25));
   el.lightboxZoomOutBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom - 25));
   el.lightboxZoomResetBtn.addEventListener("click", () => applyLightboxZoom(100));
   el.lightboxModal.addEventListener("click", (e) => {
     if (e.target === el.lightboxModal) closeLightbox();
+  });
+
+  // KI-Chat Popup Modal
+  el.openChatModalBtn.addEventListener("click", openChatModal);
+  el.closeChatModalBtn.addEventListener("click", closeChatModal);
+  el.chatModal.addEventListener("click", (e) => {
+    if (e.target === el.chatModal) closeChatModal();
   });
 
   // Settings Modal
@@ -1738,6 +1735,7 @@ function wireEventListeners() {
     if (e.key === "Escape") {
       if (!el.settingsModal.classList.contains("hidden")) closeSettingsModal();
       if (!el.lightboxModal.classList.contains("hidden")) closeLightbox();
+      if (!el.chatModal.classList.contains("hidden")) closeChatModal();
     }
   });
 
@@ -1797,12 +1795,7 @@ function wireEventListeners() {
     el.installPwaBtn.classList.add("hidden");
   });
 
-  // Central Chat & Voice Input
-  el.jumpChatBtn.addEventListener("click", () => {
-    el.chatSection.scrollIntoView({ behavior: "smooth", block: "start" });
-    setTimeout(() => el.chatInput.focus(), 250);
-  });
-
+  // Central Chat & Voice Input (im Popup)
   el.chatIncludeContext.addEventListener("change", () => {
     state.chatIncludeContext = el.chatIncludeContext.checked;
     updateChatContextUI();
@@ -2676,10 +2669,18 @@ function toggleVoiceInput() {
 // Header Live-Kurs Ticker (alle 8 Sekunden)
 // ---------------------------------------------------------------------------
 
+function restartLiveRingAnimation() {
+  if (!el.headerLiveTicker) return;
+  el.headerLiveTicker.classList.remove("paused");
+  el.headerLiveTicker.style.animation = "none";
+  void el.headerLiveTicker.offsetWidth;
+  el.headerLiveTicker.style.animation = "";
+}
+
 async function fetchHeaderLivePrice() {
   if (!isConfigured()) {
     el.headerLivePrice.textContent = "—";
-    el.headerLiveTime.textContent = "--:--:--";
+    el.headerLiveTicker.classList.add("paused");
     return;
   }
   try {
@@ -2689,12 +2690,12 @@ async function fetchHeaderLivePrice() {
 
     const prev = state.lastHeaderPrice;
     el.headerLivePrice.textContent = formatPrice(price);
-    el.headerLiveTime.textContent = formatTimeHms(new Date());
     el.headerLivePrice.classList.remove("tick-up", "tick-down");
     if (prev !== null && price !== prev) {
       el.headerLivePrice.classList.add(price > prev ? "tick-up" : "tick-down");
     }
     state.lastHeaderPrice = price;
+    restartLiveRingAnimation();
 
     // Live-Kurs auch direkt in EW-Chart & Invalidierungs-Abstand einspeisen
     state.ewLivePrice = price;

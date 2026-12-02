@@ -159,32 +159,53 @@ kbd {
   flex-shrink: 0;
 }
 
-/* Header Live-Kurs Ticker */
-.header-live-ticker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(11, 18, 32, 0.9);
-  border: 1px solid var(--border-strong);
-  font-family: var(--font-mono);
-  flex-shrink: 0;
+/* Header Live-Kurs mit umlaufendem 8s-Fortschrittsrahmen */
+@property --tick-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
 }
 
-.live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--bull);
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+@keyframes live-ring-sweep {
+  from {
+    --tick-angle: 0deg;
+  }
+  to {
+    --tick-angle: 360deg;
+  }
+}
+
+.live-ring-wrap {
+  display: inline-flex;
+  padding: 1.5px;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 0deg,
+    var(--accent) var(--tick-angle),
+    rgba(51, 69, 99, 0.5) 0deg
+  );
+  animation: live-ring-sweep 8s linear infinite;
+}
+
+.live-ring-wrap.paused {
+  animation: none;
+  background: rgba(51, 69, 99, 0.5);
+}
+
+.live-ring-inner {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: #0b1220;
 }
 
 .header-live-price {
-  font-size: 0.96rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
   font-weight: 800;
   color: var(--silver);
-  letter-spacing: -0.01em;
+  letter-spacing: 0.01em;
   transition: color 0.2s ease;
 }
 
@@ -196,9 +217,68 @@ kbd {
   color: var(--bear);
 }
 
-.header-live-time {
-  font-size: 0.72rem;
-  color: var(--text-muted);
+/* Header Icon Buttons (Gemini & Gear) */
+.btn-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: #131c2e;
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  font-size: 1.12rem;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.btn-circle:hover {
+  background: #1c2a42;
+  border-color: var(--accent);
+}
+
+.btn-circle:active {
+  transform: scale(0.95);
+}
+
+.btn-gemini {
+  background: linear-gradient(135deg, rgba(66, 133, 244, 0.16), rgba(168, 85, 247, 0.16));
+  border-color: rgba(96, 165, 250, 0.45);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
+}
+
+.btn-gemini:hover {
+  border-color: #a855f7;
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.35);
+}
+
+.gemini-icon {
+  display: block;
+}
+
+/* Setup Extra Actions & Chat Popup Modal */
+.setup-extra-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-modal {
+  max-width: 680px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
 }
 
 /* Global Sticky Zoom- & Szenario-Bar */
