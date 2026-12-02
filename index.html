@@ -21,37 +21,33 @@
     <!-- Top Bar -->
     <header class="topbar">
       <div class="brand">
-        <div id="brandBadge" class="brand-badge" aria-hidden="true">Ag</div>
-        <div class="brand-text">
-          <h1>EW &amp; Fibo Pilot</h1>
-          <div class="brand-sub">
-            <div id="symbolSwitcherWrap" class="symbol-switcher-wrap">
-              <button
-                type="button"
-                id="symbolSwitcherBtn"
-                class="pill pill-silver symbol-switcher-btn"
-                title="Asset wechseln oder Favoriten verwalten"
-                aria-expanded="false"
-                aria-haspopup="menu"
-              >
-                <span id="activeSymbolText">XAGUSD</span>
-                <span class="symbol-caret" aria-hidden="true">▾</span>
+        <div id="brandBadge" class="brand-badge asset-silver" aria-hidden="true">Ag</div>
+        <div class="brand-sub brand-sub-inline">
+          <div id="symbolSwitcherWrap" class="symbol-switcher-wrap">
+            <button
+              type="button"
+              id="symbolSwitcherBtn"
+              class="pill pill-silver symbol-switcher-btn"
+              title="Asset wechseln oder Favoriten verwalten"
+              aria-expanded="false"
+              aria-haspopup="menu"
+            >
+              <span id="activeSymbolText">XAGUSD</span>
+              <span class="symbol-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="symbolDropdown" class="symbol-dropdown hidden" role="menu">
+              <div id="symbolDropdownList" class="symbol-dropdown-list"></div>
+              <div class="menu-divider" role="separator"></div>
+              <button type="button" id="openFavoritesBtn" class="menu-item" role="menuitem">
+                <span>★ Favoriten verwalten…</span>
               </button>
-              <div id="symbolDropdown" class="symbol-dropdown hidden" role="menu">
-                <div id="symbolDropdownList" class="symbol-dropdown-list"></div>
-                <div class="menu-divider" role="separator"></div>
-                <button type="button" id="openFavoritesBtn" class="menu-item" role="menuitem">
-                  <span>★ Favoriten verwalten…</span>
-                </button>
-              </div>
             </div>
-            <span id="headerLiveTicker" class="live-ring-wrap" title="Aktueller Live-Kurs (umlaufender 8s-Fortschrittsrahmen)">
-              <span class="live-ring-inner">
-                <strong id="headerLivePrice" class="header-live-price">—</strong>
-              </span>
-            </span>
-            <span id="syncStatusPill" class="sr-only">Nicht verbunden</span>
           </div>
+          <span id="headerLiveTicker" class="live-ring-wrap" title="Aktueller Live-Kurs (umlaufender 8s-Fortschrittsrahmen)">
+            <span class="live-ring-inner">
+              <strong id="headerLivePrice" class="header-live-price">—</strong>
+            </span>
+          </span>
         </div>
       </div>
 
@@ -492,6 +488,14 @@
         <button type="button" id="closeHistoryModalBtn" class="btn-icon" aria-label="Schließen">✕</button>
       </div>
       <div class="modal-body">
+        <div id="historyActionsBar" class="history-actions-bar hidden">
+          <button type="button" id="clearSymbolHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle">
+            🗑 <span id="clearSymbolHistoryLabel">XAGUSD leeren</span>
+          </button>
+          <button type="button" id="clearAllHistoryBtn" class="btn btn-ghost btn-sm btn-danger-subtle">
+            🗑 Alle löschen
+          </button>
+        </div>
         <div id="historyList" class="history-list">
           <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
         </div>

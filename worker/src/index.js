@@ -1049,6 +1049,39 @@ async function handleDeleteHistory(request, env, id) {
   }
 }
 
+async function handleClearHistory(request, env) {
+  const url = new URL(request.url);
+  const rawSymbol = url.searchParams.get("symbol");
+  const targetSymbol = rawSymbol ? sanitizeSymbol(rawSymbol) : null;
+
+  try {
+    const items = await loadHistory(env);
+    const next = targetSymbol
+      ? items.filter((item) => sanitizeSymbol(item.symbol || "XAGUSD") !== targetSymbol)
+      : [];
+    const deletedCount = items.length - next.length;
+    await saveHistory(env, next);
+    return jsonResponse(
+      {
+        ok: true,
+        scope: targetSymbol || "all",
+        deletedCount,
+        remaining: next.length,
+      },
+      200,
+      request,
+      env
+    );
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Verlauf konnte nicht geleert werden." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
 async function handleChat(request, env) {
   if (!env.GEMINI_API_KEY) {
     return jsonResponse(
@@ -2174,6 +2207,10 @@ export default {
 
     if (request.method === "GET" && pathname === "/history") {
       return handleGetHistory(request, env);
+    }
+
+    if (request.method === "DELETE" && pathname === "/history") {
+      return handleClearHistory(request, env);
     }
 
     if (request.method === "GET" && pathname === "/favorites") {

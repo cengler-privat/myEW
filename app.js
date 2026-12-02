@@ -99,7 +99,6 @@ const el = {
   symbolDropdown: document.getElementById("symbolDropdown"),
   symbolDropdownList: document.getElementById("symbolDropdownList"),
   openFavoritesBtn: document.getElementById("openFavoritesBtn"),
-  syncStatusPill: document.getElementById("syncStatusPill"),
   headerLiveTicker: document.getElementById("headerLiveTicker"),
   headerLivePrice: document.getElementById("headerLivePrice"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
@@ -175,6 +174,10 @@ const el = {
   closeHistoryModalBtn: document.getElementById("closeHistoryModalBtn"),
   historyFilterGroup: document.getElementById("historyFilterGroup"),
   historyFilterCurrentBtn: document.getElementById("historyFilterCurrentBtn"),
+  historyActionsBar: document.getElementById("historyActionsBar"),
+  clearSymbolHistoryBtn: document.getElementById("clearSymbolHistoryBtn"),
+  clearSymbolHistoryLabel: document.getElementById("clearSymbolHistoryLabel"),
+  clearAllHistoryBtn: document.getElementById("clearAllHistoryBtn"),
   historyCountBadge: document.getElementById("historyCountBadge"),
   historyList: document.getElementById("historyList"),
 
@@ -409,9 +412,8 @@ function showToast(message, type = "info") {
   }, 3600);
 }
 
-function setSyncPill(text, variant = "pill-muted") {
-  el.syncStatusPill.textContent = text;
-  el.syncStatusPill.className = `pill ${variant}`;
+function setSyncPill() {
+  // Verbunden-Badge wurde aus dem Header entfernt
 }
 
 // ---------------------------------------------------------------------------
@@ -899,18 +901,43 @@ function renderSymbolDropdown() {
     .join("");
 }
 
+function getAssetVisual(symbol, fav) {
+  const sym = sanitizeSymbol(symbol);
+  if (sym === "XAGUSD") return { text: "Ag", themeClass: "asset-silver" };
+  if (sym === "XAUUSD") return { text: "Au", themeClass: "asset-gold" };
+  if (sym.startsWith("BTC")) return { text: "₿", themeClass: "asset-crypto" };
+  if (sym.startsWith("ETH")) return { text: "Ξ", themeClass: "asset-crypto" };
+  if (/^(SOL|XRP|DOGE|ADA|AVAX|LTC|DOT)/.test(sym)) {
+    return { text: sym.slice(0, 2), themeClass: "asset-crypto" };
+  }
+  if (/^EUR[A-Z]{3}$/.test(sym)) return { text: "€", themeClass: "asset-forex" };
+  if (/^GBP[A-Z]{3}$/.test(sym)) return { text: "£", themeClass: "asset-forex" };
+  if (/^[A-Z]{3}JPY$/.test(sym)) return { text: "¥", themeClass: "asset-forex" };
+  if (/^(USD|AUD|NZD|CAD|CHF)[A-Z]{3}$/.test(sym)) return { text: "$", themeClass: "asset-forex" };
+  return {
+    text: (fav?.badge || sym.slice(0, 2)).slice(0, 3),
+    themeClass: "asset-stock",
+  };
+}
+
 function updateSymbolUI() {
   const fav = getActiveFavorite();
   const sym = state.activeSymbol;
-  if (el.brandBadge) el.brandBadge.textContent = fav.badge || sym.slice(0, 2);
+  const visual = getAssetVisual(sym, fav);
+  if (el.brandBadge) {
+    el.brandBadge.textContent = visual.text;
+    el.brandBadge.className = `brand-badge ${visual.themeClass}`;
+    el.brandBadge.title = fav.name ? `${fav.name} (${sym})` : sym;
+  }
   if (el.activeSymbolText) el.activeSymbolText.textContent = sym;
-  document.title = `EW & Fibo Pilot · ${sym}`;
+  document.title = `${sym} · EW & Fibo Pilot`;
   if (el.liveChartHeading) el.liveChartHeading.textContent = `Live-Chart (${sym})`;
   if (el.intakeHeading) el.intakeHeading.textContent = `${sym} Analyse`;
   if (el.resultPriceSymbol) el.resultPriceSymbol.textContent = sym;
   if (el.emptyResultTitle) el.emptyResultTitle.textContent = `Bereit für deine ${sym}-Analyse`;
   if (el.chatHeading) el.chatHeading.textContent = `${sym} KI-Chat`;
   if (el.historyFilterCurrentBtn) el.historyFilterCurrentBtn.textContent = sym;
+  if (el.clearSymbolHistoryLabel) el.clearSymbolHistoryLabel.textContent = `${sym} löschen`;
   if (el.favoritesCountBadge) el.favoritesCountBadge.textContent = String(state.favorites.length);
   updateAnalyzeButtonState();
   renderSymbolDropdown();
@@ -1344,12 +1371,46 @@ async function deleteHistoryEntry(id) {
     await apiFetch(`/history/${encodeURIComponent(id)}`, { method: "DELETE" });
     state.history = state.history.filter((i) => i.id !== id);
     if (state.activeEntryId === id) {
-      state.activeEntryId = state.history[0]?.id || null;
+      const symItems = getSymbolHistory(state.activeSymbol);
+      state.activeEntryId = symItems[0]?.id || null;
     }
     renderHistory();
     renderActiveEntry();
     updateContextPreview();
     showToast("Eintrag gelöscht.", "ok");
+  } catch (err) {
+    showToast(`Löschen fehlgeschlagen: ${err.message}`, "err");
+  }
+}
+
+async function clearHistoryByScope(symbolOrNull) {
+  const isSymbolScope = Boolean(symbolOrNull);
+  const sym = isSymbolScope ? sanitizeSymbol(symbolOrNull) : null;
+  const count = isSymbolScope ? getSymbolHistory(sym).length : state.history.length;
+  if (count === 0) return;
+
+  const msg = isSymbolScope
+    ? `Alle ${count} gespeicherten Analysen für ${sym} wirklich aus dem Cloud-Verlauf löschen?`
+    : `Wirklich den KOMPLETTEN Cloud-Verlauf (${count} Analysen über alle Werte) löschen?`;
+  if (!window.confirm(msg)) return;
+
+  try {
+    const path = isSymbolScope ? `/history?symbol=${encodeURIComponent(sym)}` : "/history";
+    await apiFetch(path, { method: "DELETE" });
+    state.history = isSymbolScope
+      ? state.history.filter((i) => sanitizeSymbol(i.symbol || "XAGUSD") !== sym)
+      : [];
+    const symItems = getSymbolHistory(state.activeSymbol);
+    if (!symItems.some((i) => i.id === state.activeEntryId)) {
+      state.activeEntryId = symItems[0]?.id || null;
+    }
+    renderHistory();
+    renderActiveEntry();
+    updateContextPreview();
+    showToast(
+      isSymbolScope ? `Verlauf für ${sym} geleert.` : "Kompletter Verlauf geleert.",
+      "ok"
+    );
   } catch (err) {
     showToast(`Löschen fehlgeschlagen: ${err.message}`, "err");
   }
@@ -1780,6 +1841,21 @@ function renderHistory() {
     });
   }
 
+  if (el.historyActionsBar) {
+    const hasAny = state.history.length > 0;
+    const hasSym = symItems.length > 0;
+    el.historyActionsBar.classList.toggle("hidden", !hasAny);
+    if (el.clearSymbolHistoryBtn) {
+      el.clearSymbolHistoryBtn.classList.toggle("hidden", !hasSym);
+      if (el.clearSymbolHistoryLabel) {
+        el.clearSymbolHistoryLabel.textContent = `${state.activeSymbol} löschen (${symItems.length})`;
+      }
+    }
+    if (el.clearAllHistoryBtn) {
+      el.clearAllHistoryBtn.textContent = `🗑 Alle löschen (${state.history.length})`;
+    }
+  }
+
   const list = state.historyFilter === "all" ? state.history : symItems;
 
   if (list.length === 0) {
@@ -2156,6 +2232,8 @@ function wireEventListeners() {
     state.historyFilter = next;
     renderHistory();
   });
+  el.clearSymbolHistoryBtn.addEventListener("click", () => clearHistoryByScope(state.activeSymbol));
+  el.clearAllHistoryBtn.addEventListener("click", () => clearHistoryByScope(null));
 
   // History List (delegated – schließt Popup nach Auswahl)
   el.historyList.addEventListener("click", (e) => {
