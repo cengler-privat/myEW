@@ -2070,6 +2070,7 @@ function ensureEwChart() {
       borderColor: "#233046",
       timeVisible: true,
       secondsVisible: false,
+      rightOffset: 18,
     },
     localization: {
       locale: "de-DE",
@@ -2165,7 +2166,12 @@ async function loadEwChartData(fitContent = false) {
     state.ewCandleSeries.setData(data.bars);
     applyEwEmaSeries();
     if (fitContent) {
-      state.ewChart.timeScale().fitContent();
+      const len = data.bars.length;
+      const visibleBars = Math.min(len, 110);
+      state.ewChart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, len - visibleBars),
+        to: len + 18,
+      });
     }
     updateEwChartOverlays();
   } catch (err) {
