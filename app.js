@@ -936,23 +936,31 @@ function hydrateAssetIconElement(badgeEl, symbol, fav, baseClass) {
   if (!badgeEl) return;
   const visual = getAssetVisual(symbol, fav);
   const urls = getAssetIconUrls(symbol);
+  const token = `${symbol}-${Date.now()}-${Math.random()}`;
+  badgeEl.dataset.iconToken = token;
   badgeEl.className = `${baseClass} ${visual.themeClass}`;
   badgeEl.textContent = visual.text;
   if (urls.length === 0) return;
 
-  const img = document.createElement("img");
+  const img = new Image();
   img.className = "asset-icon-img";
   img.alt = symbol;
-  img.loading = "lazy";
   img.referrerPolicy = "no-referrer";
   let idx = 0;
 
   img.onload = () => {
+    if (badgeEl.dataset.iconToken !== token) return;
+    if (!img.naturalWidth || !img.naturalHeight) {
+      idx++;
+      if (idx < urls.length) img.src = urls[idx];
+      return;
+    }
     badgeEl.className = `${baseClass} has-web-icon`;
     badgeEl.innerHTML = "";
     badgeEl.appendChild(img);
   };
   img.onerror = () => {
+    if (badgeEl.dataset.iconToken !== token) return;
     idx++;
     if (idx < urls.length) {
       img.src = urls[idx];
