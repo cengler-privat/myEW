@@ -1,6 +1,6 @@
 /**
- * Silber EW & Fibo Pilot – PWA Frontend
- * Fokus: XAGUSD Elliott-Wellen Top-3 & deterministische Fibonacci-Level
+ * EW & Fibo Pilot – Multi-Asset PWA Frontend
+ * Fokus: Elliott-Wellen Top-3 & deterministische Fibonacci-Level für Rohstoffe, Forex, Krypto & Aktien
  */
 
 const STORAGE_KEY = "silber_ew_settings_v1";
@@ -15,6 +15,14 @@ const MAX_IMAGE_DIM = 1600;
 const JPEG_QUALITY = 0.86;
 const LABEL_OPTIONS = ["Chart", "Weekly", "Daily", "4H", "1H", "15m", "5m"];
 const ALL_LIVE_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
+const DEFAULT_FAVORITES = [
+  { symbol: "XAGUSD", name: "Silber", badge: "Ag", tvSymbol: "OANDA:XAGUSD" },
+  { symbol: "XAUUSD", name: "Gold", badge: "Au", tvSymbol: "OANDA:XAUUSD" },
+  { symbol: "BTCUSD", name: "Bitcoin", badge: "₿", tvSymbol: "BINANCE:BTCUSDT" },
+  { symbol: "EURUSD", name: "EUR/USD", badge: "€", tvSymbol: "OANDA:EURUSD" },
+  { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
+  { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
+];
 const LIVE_MODES = {
   intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
   standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
@@ -28,6 +36,10 @@ const LIVE_MODES = {
 const state = {
   workerUrl: "",
   appToken: "",
+  activeSymbol: "XAGUSD",
+  activeDecimals: 3,
+  favorites: [...DEFAULT_FAVORITES],
+  historyFilter: "current", // "current" | "all"
   useContext: true,
   chatIncludeContext: true,
   tvSymbol: "OANDA:XAGUSD",
@@ -80,12 +92,21 @@ const state = {
 // ---------------------------------------------------------------------------
 
 const el = {
+  brandBadge: document.getElementById("brandBadge"),
+  symbolSwitcherWrap: document.getElementById("symbolSwitcherWrap"),
+  symbolSwitcherBtn: document.getElementById("symbolSwitcherBtn"),
+  activeSymbolText: document.getElementById("activeSymbolText"),
+  symbolDropdown: document.getElementById("symbolDropdown"),
+  symbolDropdownList: document.getElementById("symbolDropdownList"),
+  openFavoritesBtn: document.getElementById("openFavoritesBtn"),
   syncStatusPill: document.getElementById("syncStatusPill"),
   headerLiveTicker: document.getElementById("headerLiveTicker"),
   headerLivePrice: document.getElementById("headerLivePrice"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
+  menuFavoritesBtn: document.getElementById("menuFavoritesBtn"),
+  favoritesCountBadge: document.getElementById("favoritesCountBadge"),
   menuHistoryBtn: document.getElementById("menuHistoryBtn"),
   installPwaBtn: document.getElementById("installPwaBtn"),
   syncBtn: document.getElementById("syncBtn"),
@@ -94,6 +115,7 @@ const el = {
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
 
+  liveChartHeading: document.getElementById("liveChartHeading"),
   chartModeGroup: document.getElementById("chartModeGroup"),
   tvSymbolSelect: document.getElementById("tvSymbolSelect"),
   tvTimeframeGroup: document.getElementById("tvTimeframeGroup"),
@@ -110,6 +132,7 @@ const el = {
   tvWidgetContainer: document.getElementById("tvWidgetContainer"),
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
+  intakeHeading: document.getElementById("intakeHeading"),
   fileInput: document.getElementById("fileInput"),
   cameraInput: document.getElementById("cameraInput"),
   pastePureBtn: document.getElementById("pastePureBtn"),
@@ -135,9 +158,11 @@ const el = {
 
   resultSection: document.getElementById("resultSection"),
   emptyResultState: document.getElementById("emptyResultState"),
+  emptyResultTitle: document.getElementById("emptyResultTitle"),
   resultBadges: document.getElementById("resultBadges"),
   resultTitle: document.getElementById("resultTitle"),
   resultMeta: document.getElementById("resultMeta"),
+  resultPriceSymbol: document.getElementById("resultPriceSymbol"),
   resultPrice: document.getElementById("resultPrice"),
   resultPriceTime: document.getElementById("resultPriceTime"),
   resultSummary: document.getElementById("resultSummary"),
@@ -148,8 +173,21 @@ const el = {
 
   historyModal: document.getElementById("historyModal"),
   closeHistoryModalBtn: document.getElementById("closeHistoryModalBtn"),
+  historyFilterGroup: document.getElementById("historyFilterGroup"),
+  historyFilterCurrentBtn: document.getElementById("historyFilterCurrentBtn"),
   historyCountBadge: document.getElementById("historyCountBadge"),
   historyList: document.getElementById("historyList"),
+
+  favoritesModal: document.getElementById("favoritesModal"),
+  closeFavoritesModalBtn: document.getElementById("closeFavoritesModalBtn"),
+  addFavoriteForm: document.getElementById("addFavoriteForm"),
+  favSymbolInput: document.getElementById("favSymbolInput"),
+  favNameInput: document.getElementById("favNameInput"),
+  addFavoriteBtn: document.getElementById("addFavoriteBtn"),
+  addFavoriteSpinner: document.getElementById("addFavoriteSpinner"),
+  addFavoriteBtnLabel: document.getElementById("addFavoriteBtnLabel"),
+  favoriteFormStatus: document.getElementById("favoriteFormStatus"),
+  favoritesList: document.getElementById("favoritesList"),
 
   settingsModal: document.getElementById("settingsModal"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
@@ -178,6 +216,7 @@ const el = {
   closeLightboxBtn: document.getElementById("closeLightboxBtn"),
 
   chatModal: document.getElementById("chatModal"),
+  chatHeading: document.getElementById("chatHeading"),
   closeChatModalBtn: document.getElementById("closeChatModalBtn"),
   chatContextTooltipWrap: document.getElementById("chatContextTooltipWrap"),
   chatContextBadge: document.getElementById("chatContextBadge"),
@@ -216,10 +255,50 @@ function normalizeUrl(url) {
   return String(url || "").trim().replace(/\/+$/, "");
 }
 
-function formatPrice(value) {
+function sanitizeSymbol(raw) {
+  const cleaned = String(raw || "XAGUSD")
+    .toUpperCase()
+    .trim()
+    .replace(/\//g, "")
+    .replace(/[^A-Z0-9._:-]/g, "")
+    .slice(0, 24);
+  return cleaned || "XAGUSD";
+}
+
+function getDecimalsForSymbol(symbol, samplePrice = null) {
+  const sym = sanitizeSymbol(symbol);
+  if (sym === "XAGUSD") return 3;
+  if (/^[A-Z]{6}$/.test(sym) && !sym.startsWith("XA") && !sym.startsWith("BTC") && !sym.startsWith("ETH")) {
+    if (sym.endsWith("JPY")) return 3;
+    return 5;
+  }
+  if (Number.isFinite(samplePrice) && samplePrice > 0 && samplePrice < 3) {
+    return 5;
+  }
+  return 2;
+}
+
+function formatPrice(value, decimals = state.activeDecimals) {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return "—";
-  return num.toFixed(3);
+  const dec = Number.isFinite(decimals) ? decimals : 2;
+  return num.toFixed(dec);
+}
+
+function getActiveFavorite() {
+  return (
+    state.favorites.find((f) => f.symbol === state.activeSymbol) || {
+      symbol: state.activeSymbol,
+      name: state.activeSymbol,
+      badge: state.activeSymbol.slice(0, 2),
+      tvSymbol: state.activeSymbol,
+    }
+  );
+}
+
+function getSymbolHistory(symbol = state.activeSymbol) {
+  const sym = sanitizeSymbol(symbol);
+  return state.history.filter((i) => sanitizeSymbol(i.symbol || "XAGUSD") === sym);
 }
 
 function formatDateTime(isoString) {
@@ -346,6 +425,13 @@ function loadSettings() {
     const parsed = JSON.parse(raw);
     state.workerUrl = normalizeUrl(parsed.workerUrl || "");
     state.appToken = String(parsed.appToken || "").trim();
+    if (typeof parsed.activeSymbol === "string" && parsed.activeSymbol.trim()) {
+      state.activeSymbol = sanitizeSymbol(parsed.activeSymbol);
+      state.activeDecimals = getDecimalsForSymbol(state.activeSymbol);
+    }
+    if (Array.isArray(parsed.favorites) && parsed.favorites.length > 0) {
+      state.favorites = parsed.favorites;
+    }
     state.useContext = parsed.useContext !== false;
     if (typeof parsed.tvSymbol === "string" && parsed.tvSymbol.trim()) {
       state.tvSymbol = parsed.tvSymbol.trim();
@@ -394,6 +480,8 @@ function saveSettings() {
     JSON.stringify({
       workerUrl: state.workerUrl,
       appToken: state.appToken,
+      activeSymbol: state.activeSymbol,
+      favorites: state.favorites,
       useContext: state.useContext,
       tvSymbol: state.tvSymbol,
       tvInterval: state.tvInterval,
@@ -662,9 +750,9 @@ function updateAnalyzeButtonState() {
         ? `Hybrid-Analyse läuft${elapsed}`
         : `Live-Analyse läuft${elapsed}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse + ${qLen} Chart`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse ${state.activeSymbol} + ${qLen} Chart`;
   } else {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse XAGUSD`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse ${state.activeSymbol}`;
   }
 
   // Die 2 Screenshot-Buttons im Drawer aktivieren/deaktivieren
@@ -756,6 +844,246 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
+async function syncFavorites() {
+  if (!isConfigured()) return;
+  try {
+    const data = await apiFetch("/favorites", { method: "GET" });
+    if (Array.isArray(data?.favorites) && data.favorites.length > 0) {
+      state.favorites = data.favorites;
+      saveSettings();
+      updateSymbolUI();
+      if (!el.favoritesModal.classList.contains("hidden")) {
+        renderFavoritesList();
+      }
+    }
+  } catch (err) {
+    console.warn("Favorites sync failed:", err);
+  }
+}
+
+async function saveFavoritesToCloud(nextList) {
+  const data = await apiFetch("/favorites", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favorites: nextList }),
+  });
+  if (Array.isArray(data?.favorites) && data.favorites.length > 0) {
+    state.favorites = data.favorites;
+    saveSettings();
+    updateSymbolUI();
+    renderFavoritesList();
+  }
+  return state.favorites;
+}
+
+function renderSymbolDropdown() {
+  if (!el.symbolDropdownList) return;
+  el.symbolDropdownList.innerHTML = state.favorites
+    .map((fav) => {
+      const isActive = fav.symbol === state.activeSymbol;
+      return `
+        <button type="button" class="symbol-opt-btn ${isActive ? "active" : ""}" data-select-symbol="${escapeHtml(
+        fav.symbol
+      )}" role="menuitem">
+          <span class="symbol-opt-left">
+            <span class="symbol-opt-badge">${escapeHtml(fav.badge || fav.symbol.slice(0, 2))}</span>
+            <span>
+              <span class="symbol-opt-code">${escapeHtml(fav.symbol)}</span>
+              <span class="symbol-opt-name"> · ${escapeHtml(fav.name || fav.symbol)}</span>
+            </span>
+          </span>
+          ${isActive ? `<span aria-hidden="true">✓</span>` : ""}
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function updateSymbolUI() {
+  const fav = getActiveFavorite();
+  const sym = state.activeSymbol;
+  if (el.brandBadge) el.brandBadge.textContent = fav.badge || sym.slice(0, 2);
+  if (el.activeSymbolText) el.activeSymbolText.textContent = sym;
+  document.title = `EW & Fibo Pilot · ${sym}`;
+  if (el.liveChartHeading) el.liveChartHeading.textContent = `Live-Chart (${sym})`;
+  if (el.intakeHeading) el.intakeHeading.textContent = `${sym} Analyse`;
+  if (el.resultPriceSymbol) el.resultPriceSymbol.textContent = sym;
+  if (el.emptyResultTitle) el.emptyResultTitle.textContent = `Bereit für deine ${sym}-Analyse`;
+  if (el.chatHeading) el.chatHeading.textContent = `${sym} KI-Chat`;
+  if (el.historyFilterCurrentBtn) el.historyFilterCurrentBtn.textContent = sym;
+  if (el.favoritesCountBadge) el.favoritesCountBadge.textContent = String(state.favorites.length);
+  updateAnalyzeButtonState();
+  renderSymbolDropdown();
+  applyEwChartPrecision();
+}
+
+function closeSymbolDropdown() {
+  if (!el.symbolDropdown) return;
+  el.symbolDropdown.classList.add("hidden");
+  el.symbolSwitcherBtn?.setAttribute("aria-expanded", "false");
+}
+
+function toggleSymbolDropdown() {
+  if (!el.symbolDropdown) return;
+  const isOpen = !el.symbolDropdown.classList.contains("hidden");
+  el.symbolDropdown.classList.toggle("hidden", isOpen);
+  el.symbolSwitcherBtn?.setAttribute("aria-expanded", String(!isOpen));
+}
+
+function selectSymbol(rawSymbol, { skipHistorySelect = false } = {}) {
+  const sym = sanitizeSymbol(rawSymbol);
+  closeSymbolDropdown();
+  const changed = sym !== state.activeSymbol;
+  state.activeSymbol = sym;
+  state.activeDecimals = getDecimalsForSymbol(sym);
+
+  const fav = getActiveFavorite();
+  if (fav.tvSymbol) {
+    state.tvSymbol = fav.tvSymbol;
+  }
+
+  if (changed) {
+    state.lastHeaderPrice = null;
+    state.ewLivePrice = null;
+    state.ewLiveTimestamp = null;
+    state.ewLastOhlc = null;
+    if (el.headerLivePrice) {
+      el.headerLivePrice.textContent = "—";
+      el.headerLivePrice.classList.remove("tick-up", "tick-down");
+    }
+  }
+
+  if (!skipHistorySelect) {
+    const symItems = getSymbolHistory(sym);
+    state.activeEntryId = symItems[0]?.id || null;
+  }
+
+  saveSettings();
+  updateSymbolUI();
+  renderHistory();
+  renderActiveEntry();
+  updateContextPreview();
+
+  if (isConfigured()) {
+    fetchHeaderLivePrice();
+    renderTradingViewWidget();
+  }
+}
+
+function openFavoritesModal() {
+  closeSymbolDropdown();
+  closeAppMenu();
+  el.favoriteFormStatus.classList.add("hidden");
+  renderFavoritesList();
+  el.favoritesModal.classList.remove("hidden");
+  setTimeout(() => el.favSymbolInput?.focus(), 60);
+}
+
+function closeFavoritesModal() {
+  el.favoritesModal.classList.add("hidden");
+}
+
+function renderFavoritesList() {
+  if (!el.favoritesList) return;
+  const canDelete = state.favorites.length > 1;
+  el.favoritesList.innerHTML = state.favorites
+    .map((fav) => {
+      const isActive = fav.symbol === state.activeSymbol;
+      return `
+        <div class="fav-row ${isActive ? "active" : ""}">
+          <button type="button" class="fav-row-main" data-fav-select="${escapeHtml(fav.symbol)}">
+            <span class="symbol-opt-badge">${escapeHtml(fav.badge || fav.symbol.slice(0, 2))}</span>
+            <span class="fav-row-info">
+              <span class="fav-row-symbol">${escapeHtml(fav.symbol)}</span>
+              <span class="fav-row-name">${escapeHtml(fav.name || fav.symbol)}</span>
+            </span>
+          </button>
+          <div class="fav-row-actions">
+            ${isActive ? `<span class="pill pill-accent">Aktiv</span>` : ""}
+            ${
+              canDelete
+                ? `<button type="button" class="btn-icon" data-fav-delete="${escapeHtml(
+                    fav.symbol
+                  )}" title="Favorit entfernen" aria-label="Favorit entfernen">✕</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function handleAddFavorite(e) {
+  e.preventDefault();
+  if (!isConfigured()) {
+    showToast("Bitte zuerst Worker-URL & App-Token im Setup hinterlegen.", "err");
+    return;
+  }
+  const symbol = sanitizeSymbol(el.favSymbolInput.value);
+  const customName = el.favNameInput.value.trim();
+
+  if (!symbol || symbol.length < 1) return;
+  if (state.favorites.some((f) => f.symbol === symbol)) {
+    el.favoriteFormStatus.textContent = `${symbol} ist bereits in deinen Favoriten.`;
+    el.favoriteFormStatus.className = "status-box err";
+    return;
+  }
+
+  el.addFavoriteBtn.disabled = true;
+  el.addFavoriteSpinner.classList.remove("hidden");
+  el.addFavoriteBtnLabel.textContent = "Prüfe Live-Kurs…";
+  el.favoriteFormStatus.textContent = `Prüfe Live-Feed für ${symbol}…`;
+  el.favoriteFormStatus.className = "status-box";
+
+  try {
+    const check = await apiFetch(`/price?symbol=${encodeURIComponent(symbol)}`, { method: "GET" });
+    const dec = check.decimals ?? getDecimalsForSymbol(symbol, check.price);
+    const displayName = customName || check.name || symbol;
+    const badge = symbol.slice(0, 2);
+    const newFav = {
+      symbol,
+      name: displayName.slice(0, 40),
+      badge,
+      tvSymbol: symbol,
+    };
+    const nextList = [...state.favorites, newFav];
+    await saveFavoritesToCloud(nextList);
+
+    el.favSymbolInput.value = "";
+    el.favNameInput.value = "";
+    el.favoriteFormStatus.textContent = `✓ ${symbol} (${formatPrice(check.price, dec)} · ${
+      check.provider || "Live"
+    }) hinzugefügt & in der Cloud synchronisiert!`;
+    el.favoriteFormStatus.className = "status-box ok";
+    showToast(`${symbol} zu Favoriten hinzugefügt.`, "ok");
+  } catch (err) {
+    el.favoriteFormStatus.textContent = `Symbol „${symbol}“ konnte nicht geladen werden: ${err.message}`;
+    el.favoriteFormStatus.className = "status-box err";
+  } finally {
+    el.addFavoriteBtn.disabled = false;
+    el.addFavoriteSpinner.classList.add("hidden");
+    el.addFavoriteBtnLabel.textContent = "+ Prüfen & Hinzufügen";
+  }
+}
+
+async function deleteFavorite(symbol) {
+  if (state.favorites.length <= 1) {
+    showToast("Mindestens 1 Favorit muss erhalten bleiben.", "err");
+    return;
+  }
+  const nextList = state.favorites.filter((f) => f.symbol !== symbol);
+  try {
+    await saveFavoritesToCloud(nextList);
+    if (state.activeSymbol === symbol && state.favorites.length > 0) {
+      selectSymbol(state.favorites[0].symbol);
+    }
+    showToast(`${symbol} entfernt.`, "ok");
+  } catch (err) {
+    showToast(`Entfernen fehlgeschlagen: ${err.message}`, "err");
+  }
+}
+
 async function syncHistory(selectEntryId = null) {
   if (!isConfigured() || state.isSyncing) return;
 
@@ -764,25 +1092,30 @@ async function syncHistory(selectEntryId = null) {
   setSyncPill("Sync…", "pill-accent");
 
   try {
-    const data = await apiFetch("/history", { method: "GET" });
+    const [data] = await Promise.all([
+      apiFetch("/history", { method: "GET" }),
+      syncFavorites(),
+    ]);
     state.history = Array.isArray(data.items) ? data.items : [];
     setSyncPill("Verbunden", "pill-bull");
-
-    renderHistory();
 
     if (selectEntryId) {
       const found = state.history.find((i) => i.id === selectEntryId);
       if (found) {
+        const entrySym = sanitizeSymbol(found.symbol || "XAGUSD");
+        if (entrySym !== state.activeSymbol) {
+          selectSymbol(entrySym, { skipHistorySelect: true });
+        }
         selectEntry(found.id);
       }
-    } else if (!state.activeEntryId && state.history.length > 0) {
-      selectEntry(state.history[0].id);
-    } else if (state.activeEntryId) {
-      const stillExists = state.history.some((i) => i.id === state.activeEntryId);
-      if (!stillExists) {
-        state.activeEntryId = state.history[0]?.id || null;
-        renderActiveEntry();
+    } else {
+      const symItems = getSymbolHistory(state.activeSymbol);
+      const stillExistsForSym = symItems.some((i) => i.id === state.activeEntryId);
+      if (!stillExistsForSym) {
+        state.activeEntryId = symItems[0]?.id || null;
       }
+      renderHistory();
+      renderActiveEntry();
     }
 
     updateContextPreview();
@@ -797,10 +1130,10 @@ async function syncHistory(selectEntryId = null) {
 }
 
 function getActiveContextSourceEntry() {
-  if (state.history.length === 0) return null;
-  // Standardmäßig den aktuell ausgewählten Eintrag oder den neuesten Eintrag nutzen
-  const active = state.history.find((i) => i.id === state.activeEntryId);
-  return active || state.history[0];
+  const symItems = getSymbolHistory(state.activeSymbol);
+  if (symItems.length === 0) return null;
+  const active = symItems.find((i) => i.id === state.activeEntryId);
+  return active || symItems[0];
 }
 
 function buildPreviousContextPayload() {
@@ -851,7 +1184,9 @@ async function runLiveAnalysis() {
   updateAnalyzeButtonState();
 
   try {
+    const sym = state.activeSymbol;
     const payload = {
+      symbol: sym,
       analysisMode: "all",
       aiDepth: state.aiDepth,
       debug: state.debugMode,
@@ -861,7 +1196,7 @@ async function runLiveAnalysis() {
         data: item.base64,
         thumbnail: item.thumbnail || null,
         timeframe: item.label,
-        title: item.title || `XAGUSD ${item.label}`,
+        title: item.title || `${sym} ${item.label}`,
         label: item.label,
       })),
       previousContext: buildPreviousContextPayload(),
@@ -869,6 +1204,7 @@ async function runLiveAnalysis() {
     };
 
     appendDebugLog("POST /analyze-live → Request", {
+      symbol: sym,
       analysisMode: payload.analysisMode,
       aiDepth: payload.aiDepth,
       timeframes: payload.timeframes,
@@ -902,8 +1238,8 @@ async function runLiveAnalysis() {
       startLiveCooldown(data.nextLiveAvailableAt || Date.now() + DEFAULT_LIVE_COOLDOWN_MS);
       showToast(
         data.entry.source === "live-hybrid"
-          ? "Hybrid-Analyse (XAGUSD Spot + Croc-Chart) gespeichert."
-          : "XAGUSD Live-Analyse (15m + 1h + 4h Spot) abgeschlossen.",
+          ? `Hybrid-Analyse (${sym} Live + Croc-Chart) gespeichert.`
+          : `${sym} Live-Analyse abgeschlossen.`,
         "ok"
       );
       el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -938,14 +1274,16 @@ async function runAnalysis() {
   updateAnalyzeButtonState();
 
   try {
+    const sym = state.activeSymbol;
     const hasShareTargetImage = state.queue.some((i) => i.source === "share-target");
     const payload = {
+      symbol: sym,
       images: state.queue.map((item) => ({
         mimeType: item.mimeType,
         data: item.base64,
         thumbnail: item.thumbnail || null,
         timeframe: item.label,
-        title: item.title || `XAGUSD ${item.label}`,
+        title: item.title || `${sym} ${item.label}`,
         label: item.label,
       })),
       previousContext: buildPreviousContextPayload(),
@@ -956,6 +1294,7 @@ async function runAnalysis() {
     };
 
     appendDebugLog("POST /analyze → Request", {
+      symbol: sym,
       aiDepth: payload.aiDepth,
       imageCount: payload.images.length,
       hasContext: Boolean(payload.previousContext),
@@ -984,7 +1323,7 @@ async function runAnalysis() {
       renderActiveEntry();
       updateContextPreview();
       setSyncPill("Verbunden", "pill-bull");
-      showToast("XAGUSD-Analyse abgeschlossen & in KV gespeichert.", "ok");
+      showToast(`${sym}-Analyse abgeschlossen & in KV gespeichert.`, "ok");
       el.resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   } catch (err) {
@@ -1021,6 +1360,13 @@ async function deleteHistoryEntry(id) {
 // ---------------------------------------------------------------------------
 
 function selectEntry(id) {
+  const entry = state.history.find((i) => i.id === id);
+  if (entry) {
+    const entrySym = sanitizeSymbol(entry.symbol || "XAGUSD");
+    if (entrySym !== state.activeSymbol) {
+      selectSymbol(entrySym, { skipHistorySelect: true });
+    }
+  }
   state.activeEntryId = id;
   renderHistory();
   renderActiveEntry();
@@ -1156,8 +1502,11 @@ function renderActiveEntry() {
         }>🧠 Tief${entry.failoverNote ? " (Fallback ⓘ)" : ""}</span>`
       : "";
 
+  const entrySym = sanitizeSymbol(entry.symbol || a.symbol || state.activeSymbol);
+  const entryDec = entry.decimals ?? a.decimals ?? getDecimalsForSymbol(entrySym, a.detectedPrice);
+
   el.resultBadges.innerHTML = `
-    <span class="pill pill-silver">XAGUSD</span>
+    <span class="pill pill-silver">${escapeHtml(entrySym)}</span>
     ${isMultiScale ? `<span class="pill pill-accent">${escapeHtml(modeCfg.label)}</span>` : ""}
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
     <span class="pill pill-muted">${escapeHtml(sourceLabel(entry.source))}</span>
@@ -1170,11 +1519,12 @@ function renderActiveEntry() {
     Number.isFinite(Number(entry.durationMs)) && Number(entry.durationMs) > 0
       ? ` · Dauer: ${(Number(entry.durationMs) / 1000).toFixed(1).replace(".", ",")} s`
       : "";
-  el.resultTitle.textContent = a.counts?.[0]?.wavePhase || "XAGUSD Elliott-Wellen-Analyse";
+  el.resultTitle.textContent = a.counts?.[0]?.wavePhase || `${entrySym} Elliott-Wellen-Analyse`;
   el.resultMeta.textContent = `${formatDateTime(entry.createdAt)} · Modell: ${
     entry.modelUsed || "Gemini"
   }${durationStr}${entry.note ? ` · Notiz: „${entry.note}“` : ""}`;
-  el.resultPrice.textContent = formatPrice(a.detectedPrice);
+  if (el.resultPriceSymbol) el.resultPriceSymbol.textContent = entrySym;
+  el.resultPrice.textContent = formatPrice(a.detectedPrice, entryDec);
   el.resultPriceTime.textContent = formatTimeHms(entry.createdAt);
   el.resultSummary.textContent = a.summary || "Keine Zusammenfassung vorhanden.";
   el.resultContextUpdate.textContent = a.contextUpdate || a.summary || "—";
@@ -1421,16 +1771,31 @@ function closeLightbox() {
 }
 
 function renderHistory() {
+  const symItems = getSymbolHistory(state.activeSymbol);
   el.historyCountBadge.textContent = String(state.history.length);
 
-  if (state.history.length === 0) {
-    el.historyList.innerHTML = `<div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>`;
+  if (el.historyFilterGroup) {
+    el.historyFilterGroup.querySelectorAll("[data-history-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-history-filter") === state.historyFilter);
+    });
+  }
+
+  const list = state.historyFilter === "all" ? state.history : symItems;
+
+  if (list.length === 0) {
+    el.historyList.innerHTML = `<div class="history-empty muted-sm">${
+      state.historyFilter === "all"
+        ? "Noch keine synchronisierten Analysen."
+        : `Noch keine Analysen für ${escapeHtml(state.activeSymbol)}.`
+    }</div>`;
     return;
   }
 
-  el.historyList.innerHTML = state.history
+  el.historyList.innerHTML = list
     .map((entry) => {
       const a = entry.analysis || {};
+      const entrySym = sanitizeSymbol(entry.symbol || a.symbol || "XAGUSD");
+      const entryDec = entry.decimals ?? a.decimals ?? getDecimalsForSymbol(entrySym, a.detectedPrice);
       const primary = a.counts?.[0];
       const isActive = entry.id === state.activeEntryId;
       const age = formatRelativeAge(entry.createdAt);
@@ -1445,6 +1810,7 @@ function renderHistory() {
         <div class="history-item ${isActive ? "active" : ""}" data-entry-id="${escapeHtml(entry.id)}" role="button" tabindex="0">
           <div class="history-item-top">
             <span class="history-time">
+              <span class="pill pill-silver" style="padding:1px 6px;font-size:0.7rem;">${escapeHtml(entrySym)}</span>
               <span class="history-age">${escapeHtml(age)}</span>
               <span>· ${escapeHtml(formatDateTime(entry.createdAt))} · ${escapeHtml(
         sourceLabel(entry.source)
@@ -1454,13 +1820,13 @@ function renderHistory() {
               entry.id
             )}" title="Eintrag löschen" aria-label="Eintrag löschen">✕</button>
           </div>
-          <div class="history-phase">${escapeHtml(primary?.wavePhase || "XAGUSD-Analyse")}</div>
+          <div class="history-phase">${escapeHtml(primary?.wavePhase || `${entrySym}-Analyse`)}</div>
           <div class="history-meta-row">
             <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}${
         primary?.probability ? ` · ${primary.probability}%` : ""
       }</span>
             ${tfChip}
-            <span class="history-price">${formatPrice(a.detectedPrice)}</span>
+            <span class="history-price">${formatPrice(a.detectedPrice, entryDec)}</span>
           </div>
         </div>
       `;
@@ -1728,9 +2094,40 @@ function wireEventListeners() {
     syncHistory();
   });
 
+  // Symbol Switcher Dropdown
+  el.symbolSwitcherBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAppMenu();
+    toggleSymbolDropdown();
+  });
+  el.symbolDropdownList.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-select-symbol]");
+    if (!btn) return;
+    selectSymbol(btn.getAttribute("data-select-symbol"));
+  });
+  el.openFavoritesBtn.addEventListener("click", openFavoritesModal);
+  el.menuFavoritesBtn.addEventListener("click", openFavoritesModal);
+  el.closeFavoritesModalBtn.addEventListener("click", closeFavoritesModal);
+  bindBackdropClose(el.favoritesModal, closeFavoritesModal);
+  el.addFavoriteForm.addEventListener("submit", handleAddFavorite);
+  el.favoritesList.addEventListener("click", (e) => {
+    const delBtn = e.target.closest("[data-fav-delete]");
+    if (delBtn) {
+      e.stopPropagation();
+      deleteFavorite(delBtn.getAttribute("data-fav-delete"));
+      return;
+    }
+    const selBtn = e.target.closest("[data-fav-select]");
+    if (selBtn) {
+      selectSymbol(selBtn.getAttribute("data-fav-select"));
+      closeFavoritesModal();
+    }
+  });
+
   // Burger Menu
   el.menuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    closeSymbolDropdown();
     toggleAppMenu();
   });
   document.addEventListener("click", (e) => {
@@ -1740,10 +2137,25 @@ function wireEventListeners() {
     ) {
       closeAppMenu();
     }
+    if (
+      el.symbolDropdown &&
+      !el.symbolDropdown.classList.contains("hidden") &&
+      !e.target.closest("#symbolSwitcherWrap")
+    ) {
+      closeSymbolDropdown();
+    }
   });
   el.menuHistoryBtn.addEventListener("click", openHistoryModal);
   el.closeHistoryModalBtn.addEventListener("click", closeHistoryModal);
   bindBackdropClose(el.historyModal, closeHistoryModal);
+  el.historyFilterGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-history-filter]");
+    if (!btn) return;
+    const next = btn.getAttribute("data-history-filter");
+    if (next !== "current" && next !== "all") return;
+    state.historyFilter = next;
+    renderHistory();
+  });
 
   // History List (delegated – schließt Popup nach Auswahl)
   el.historyList.addEventListener("click", (e) => {
@@ -1793,10 +2205,12 @@ function wireEventListeners() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeAppMenu();
+      closeSymbolDropdown();
       if (!el.settingsModal.classList.contains("hidden")) closeSettingsModal();
       if (!el.lightboxModal.classList.contains("hidden")) closeLightbox();
       if (!el.chatModal.classList.contains("hidden")) closeChatModal();
       if (!el.historyModal.classList.contains("hidden")) closeHistoryModal();
+      if (!el.favoritesModal.classList.contains("hidden")) closeFavoritesModal();
     }
   });
 
@@ -2135,6 +2549,24 @@ function ensureEwChart() {
   return true;
 }
 
+function applyEwChartPrecision() {
+  const dec = Number.isFinite(state.activeDecimals) ? state.activeDecimals : 2;
+  const minMove = Number((1 / Math.pow(10, dec)).toFixed(dec));
+  if (state.ewChart) {
+    state.ewChart.applyOptions({
+      localization: {
+        locale: "de-DE",
+        priceFormatter: (p) => Number(p).toFixed(dec),
+      },
+    });
+  }
+  if (state.ewCandleSeries) {
+    state.ewCandleSeries.applyOptions({
+      priceFormat: { type: "price", precision: dec, minMove },
+    });
+  }
+}
+
 function applyEwEmaSeries() {
   if (!state.ewEma20Series || !state.ewEma50Series) return;
   if (!state.ewShowEma || !state.ewLastOhlc) {
@@ -2153,12 +2585,20 @@ async function loadEwChartData(fitContent = false) {
   }
   if (!ensureEwChart()) return;
 
+  const reqSymbol = state.activeSymbol;
   try {
     const data = await apiFetch(
-      `/ohlc?interval=${encodeURIComponent(state.tvInterval)}&limit=180`,
+      `/ohlc?symbol=${encodeURIComponent(reqSymbol)}&interval=${encodeURIComponent(state.tvInterval)}&limit=180`,
       { method: "GET" }
     );
+    // Veraltete Antwort verwerfen, falls User zwischenzeitlich das Symbol gewechselt hat
+    if (reqSymbol !== state.activeSymbol) return;
     if (!Array.isArray(data?.bars) || data.bars.length === 0) return;
+
+    if (Number.isFinite(Number(data.decimals))) {
+      state.activeDecimals = Number(data.decimals);
+    }
+    applyEwChartPrecision();
 
     state.ewLastOhlc = data;
     state.ewLivePrice = data.livePrice ?? data.bars[data.bars.length - 1].close;
@@ -2175,8 +2615,9 @@ async function loadEwChartData(fitContent = false) {
     }
     updateEwChartOverlays();
   } catch (err) {
+    if (reqSymbol !== state.activeSymbol) return;
     console.warn("EW Chart OHLC load failed:", err);
-    el.ewLiveDistance.textContent = `OHLC-Fehler: ${err.message}`;
+    el.ewLiveDistance.textContent = `OHLC-Fehler (${reqSymbol}): ${err.message}`;
   }
 }
 
@@ -2205,7 +2646,7 @@ function updateEwChartOverlays() {
     state.ewWaveLineSeries.setData([]);
   }
 
-  const entry = state.history.find((i) => i.id === state.activeEntryId) || state.history[0];
+  const entry = getActiveContextSourceEntry();
   const scaleAnalysis = getActiveScaleAnalysis(entry);
   const counts = scaleAnalysis?.counts || [];
   const count = counts.find((c) => c.rank === state.ewScenarioRank) || counts[0] || null;
@@ -2216,8 +2657,8 @@ function updateEwChartOverlays() {
   if (!count) {
     el.ewLiveDistance.className = "ew-live-distance muted-sm";
     el.ewLiveDistance.textContent = state.ewLivePrice
-      ? `XAGUSD: ${formatPrice(state.ewLivePrice)}${timeTag}`
-      : "Starte eine Analyse für EW-Linien.";
+      ? `${state.activeSymbol}: ${formatPrice(state.ewLivePrice)}${timeTag}`
+      : `Starte eine ${state.activeSymbol}-Analyse für EW-Linien.`;
     return;
   }
 
@@ -2248,8 +2689,8 @@ function updateEwChartOverlays() {
       el.ewLiveDistance.textContent = breached
         ? `⚠ Inv #${count.rank} (${formatPrice(invPrice)}) gerissen! Live: ${formatPrice(live)}${timeTag}`
         : `Live: ${formatPrice(live)}${timeTag} · Inv #${count.rank}: ${diff >= 0 ? "+" : ""}${diff.toFixed(
-            3
-          )} $ (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
+            state.activeDecimals
+          )} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
     } else {
       el.ewLiveDistance.className = "ew-live-distance muted-sm";
       el.ewLiveDistance.textContent = `Szenario #${count.rank} · Inv: ${formatPrice(invPrice)}`;
@@ -2344,7 +2785,8 @@ function updateEwChartOverlays() {
           bestByPrice = b;
         }
       }
-      return bestByPrice && bestPriceDiff <= 0.35 ? bestByPrice : null;
+      const maxPriceTolerance = Math.max(0.0005, wp.price * 0.015);
+      return bestByPrice && bestPriceDiff <= maxPriceTolerance ? bestByPrice : null;
     };
 
     const byTime = new Map();
@@ -2390,13 +2832,15 @@ function renderTradingViewWidget() {
   el.chartModeGroup.querySelectorAll("[data-chart-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-chart-mode") === state.chartMode);
   });
-  el.tvSymbolSelect.classList.toggle("hidden", isEw);
+  el.tvSymbolSelect.classList.toggle("hidden", isEw || state.activeSymbol !== "XAGUSD");
   el.ewOverlayBar.classList.toggle("hidden", !isEw || state.tvCollapsed);
   el.ewShowWaves.checked = state.ewShowWaves;
   el.ewShowFibos.checked = state.ewShowFibos;
   el.ewShowEma.checked = state.ewShowEma;
 
-  el.tvSymbolSelect.value = state.tvSymbol;
+  if (state.activeSymbol === "XAGUSD") {
+    el.tvSymbolSelect.value = state.tvSymbol;
+  }
   el.tvTimeframeGroup.querySelectorAll("[data-tv-interval]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-tv-interval") === state.tvInterval);
   });
@@ -2617,12 +3061,14 @@ async function sendChatMessage(rawText) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        symbol: state.activeSymbol,
         message: text,
         history: priorTurns,
         includeContext: state.chatIncludeContext,
         activeAnalysis: activeEntry
           ? {
               id: activeEntry.id,
+              symbol: activeEntry.symbol || state.activeSymbol,
               createdAt: activeEntry.createdAt,
               source: activeEntry.source,
               note: activeEntry.note,
@@ -2752,13 +3198,19 @@ async function fetchHeaderLivePrice() {
     el.headerLiveTicker.classList.add("paused");
     return;
   }
+  const reqSymbol = state.activeSymbol;
   try {
-    const data = await apiFetch("/price", { method: "GET" });
+    const data = await apiFetch(`/price?symbol=${encodeURIComponent(reqSymbol)}`, { method: "GET" });
+    if (reqSymbol !== state.activeSymbol) return;
     const price = Number(data?.price);
     if (!Number.isFinite(price) || price <= 0) return;
 
+    if (Number.isFinite(Number(data.decimals))) {
+      state.activeDecimals = Number(data.decimals);
+    }
+
     const prev = state.lastHeaderPrice;
-    el.headerLivePrice.textContent = formatPrice(price);
+    el.headerLivePrice.textContent = formatPrice(price, state.activeDecimals);
     el.headerLivePrice.classList.remove("tick-up", "tick-down");
     if (prev !== null && price !== prev) {
       el.headerLivePrice.classList.add(price > prev ? "tick-up" : "tick-down");
@@ -2771,6 +3223,7 @@ async function fetchHeaderLivePrice() {
     state.ewLiveTimestamp = new Date();
     if (
       state.ewCandleSeries &&
+      state.ewLastOhlc?.symbol === reqSymbol &&
       Array.isArray(state.ewLastOhlc?.bars) &&
       state.ewLastOhlc.bars.length > 0
     ) {
@@ -2824,6 +3277,7 @@ async function init() {
   el.useContextCheckbox.checked = state.useContext;
   el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();
+  updateSymbolUI();
   updateConfigurationUI();
   updateDebugUI();
   renderQueue();

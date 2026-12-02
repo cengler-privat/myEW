@@ -13,11 +13,22 @@
  */
 
 const HISTORY_KEY = "history:items";
+const FAVORITES_KEY = "settings:favorites_v1";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
 const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v2";
 const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v3";
 
-const MAX_HISTORY_ITEMS = 50;
+const DEFAULT_FAVORITES = [
+  { symbol: "XAGUSD", name: "Silber", badge: "Ag", tvSymbol: "OANDA:XAGUSD" },
+  { symbol: "XAUUSD", name: "Gold", badge: "Au", tvSymbol: "OANDA:XAUUSD" },
+  { symbol: "BTCUSD", name: "Bitcoin", badge: "₿", tvSymbol: "BINANCE:BTCUSDT" },
+  { symbol: "EURUSD", name: "EUR/USD", badge: "€", tvSymbol: "OANDA:EURUSD" },
+  { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
+  { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
+];
+
+const MAX_HISTORY_ITEMS = 60;
+const MAX_FAVORITES = 24;
 const MAX_IMAGES_PER_REQUEST = 6;
 const MAX_BASE64_BYTES_PER_IMAGE = 6 * 1024 * 1024; // ~6 MB pro Bild
 const GEMINI_TIMEOUT_MS = 28_000;
@@ -30,11 +41,11 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 // In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
 let memoryModelsCache = { fetchedAt: 0, rawList: [] };
 let memoryLastWorkingModel = { fast: null, deep: null };
-const memoryOhlcCache = new Map(); // interval -> { fetchedAt, bars }
-let memoryPriceCache = { fetchedAt: 0, data: null };
-const OHLC_CACHE_TTL_MS = 20_000;  // 20 Sekunden Cache pro Timeframe
-const PRICE_CACHE_TTL_MS = 5_000;  // 5 Sekunden Cache für 10s-Live-Ticker im Header
-const LIVE_COOLDOWN_MS = 0;        // Keine künstliche Sperre mehr nach Analyse
+const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
+const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
+const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
+const PRICE_CACHE_TTL_MS = 5_000;   // 5 Sekunden Cache für 8s-Live-Ticker im Header
+const LIVE_COOLDOWN_MS = 0;         // Keine künstliche Sperre nach Analyse
 const LIVE_FEED_TIMEOUT_MS = 12_000;
 const DEFAULT_LIVE_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
@@ -61,7 +72,7 @@ function buildCorsHeaders(request, env) {
 
   return {
     "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-App-Token",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
@@ -112,14 +123,42 @@ function verifyAuth(request, env) {
 }
 
 // ---------------------------------------------------------------------------
-// Deterministische Fibonacci-Berechnung (XAGUSD, 3 Nachkommastellen)
+// Symbol-Normalisierung, dynamische Präzision & deterministische Fibonaccis
 // ---------------------------------------------------------------------------
+
+export function sanitizeSymbol(raw) {
+  const cleaned = String(raw || "XAGUSD")
+    .toUpperCase()
+    .trim()
+    .replace(/\//g, "")
+    .replace(/[^A-Z0-9._:-]/g, "")
+    .slice(0, 24);
+  return cleaned || "XAGUSD";
+}
+
+export function getDecimalsForSymbol(symbol, samplePrice = null) {
+  const sym = String(symbol || "").toUpperCase();
+  if (sym === "XAGUSD" || sym === "XAG/USD") return 3;
+  if (/^[A-Z]{6}$/.test(sym) && !sym.startsWith("XA") && !sym.startsWith("BTC") && !sym.startsWith("ETH")) {
+    if (sym.endsWith("JPY")) return 3;
+    return 5;
+  }
+  if (Number.isFinite(samplePrice) && samplePrice > 0 && samplePrice < 3) {
+    return 5;
+  }
+  return 2;
+}
+
+function roundPrice(value, decimals = 3) {
+  const factor = Math.pow(10, decimals);
+  return Math.round(value * factor) / factor;
+}
 
 function roundSilver(value) {
   return Math.round(value * 1000) / 1000;
 }
 
-export function calculateFibonacciLevels(pivots) {
+export function calculateFibonacciLevels(pivots, decimals = 3) {
   if (!pivots || typeof pivots !== "object") {
     return null;
   }
@@ -138,7 +177,7 @@ export function calculateFibonacciLevels(pivots) {
   }
 
   const range = Math.abs(swingB - swingA);
-  if (range < 0.001) {
+  if (range < 0.00001) {
     return null;
   }
 
@@ -149,7 +188,7 @@ export function calculateFibonacciLevels(pivots) {
     return {
       ratio,
       label: `${(ratio * 100).toFixed(1)}%`,
-      price: roundSilver(Math.max(0, price)),
+      price: roundPrice(Math.max(0, price), decimals),
       highlight: ratio === 0.618 || ratio === 0.786,
     };
   });
@@ -162,18 +201,18 @@ export function calculateFibonacciLevels(pivots) {
     return {
       ratio,
       label: `${(ratio * 100).toFixed(1)}%`,
-      price: roundSilver(Math.max(0, price)),
+      price: roundPrice(Math.max(0, price), decimals),
       highlight: ratio === 1.0 || ratio === 1.618,
     };
   });
 
   return {
     direction,
-    swingA: roundSilver(swingA),
-    swingB: roundSilver(swingB),
-    swingC: swingC !== null ? roundSilver(swingC) : null,
-    range: roundSilver(range),
-    extensionBase: roundSilver(extensionBase),
+    swingA: roundPrice(swingA, decimals),
+    swingB: roundPrice(swingB, decimals),
+    swingC: swingC !== null ? roundPrice(swingC, decimals) : null,
+    range: roundPrice(range, decimals),
+    extensionBase: roundPrice(extensionBase, decimals),
     pivotDescription:
       typeof pivots.pivotDescription === "string" ? pivots.pivotDescription.trim() : "",
     retracements,
@@ -561,12 +600,13 @@ async function callGeminiWithFailover(env, contents, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Prompt & Response-Normalisierung für XAGUSD Elliott-Wellen
+// Prompt & Response-Normalisierung für Multi-Asset Elliott-Wellen
 // ---------------------------------------------------------------------------
 
-function buildElliottWavePrompt(previousContext, note, imageMetas) {
+function buildElliottWavePrompt(previousContext, note, imageMetas, symbol = "XAGUSD") {
+  const sym = sanitizeSymbol(symbol);
   const contextBlock = previousContext
-    ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der neue Chart eine Schlüsselmarke gebrochen hat):\n${
+    ? `\nBISHERIGER ${sym}-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der neue Chart eine Schlüsselmarke gebrochen hat):\n${
         typeof previousContext === "string"
           ? previousContext
           : JSON.stringify(previousContext, null, 2)
@@ -584,10 +624,10 @@ function buildElliottWavePrompt(previousContext, note, imageMetas) {
           .join("\n")}\n`
       : "";
 
-  return `Du bist ein hochspezialisierter technischer Analyst für **Silber (XAGUSD)** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
+  return `Du bist ein hochspezialisierter technischer Analyst für **${sym}** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
 
 AUFGABE:
-Analysiere ausschließlich den Silberpreis (**XAGUSD**) anhand der beigefügten Chart-Bilder. Ignoriere fremde Assets; falls im Chart kein XAGUSD erkennbar ist, weise im Feld "summary" deutlich darauf hin.
+Analysiere ausschließlich den Kurs von **${sym}** anhand der beigefügten Chart-Bilder. Falls im Chart ein anderes Asset als ${sym} erkennbar ist, weise im Feld "summary" deutlich darauf hin.
 Liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Rank 1 = Primärszenario, Rank 2 = Hauptalternative, Rank 3 = Sekundäralternative) mit realistischen Wahrscheinlichkeiten (Summe = 100%).
 
 MULTI-TIMEFRAME & CROC 3.0 LOCHSTREIFEN / INDIKATOR-SYNTHESE:
@@ -595,7 +635,7 @@ MULTI-TIMEFRAME & CROC 3.0 LOCHSTREIFEN / INDIKATOR-SYNTHESE:
 - Berücksichtige alle sichtbaren **Indikator- und Croc 3.0 Lochstreifen-Signale** (Farbwechsel/Trendstreifen, Lochstreifen-Bänder, Momentum-/Filterzustände, Divergenzen, dynamische Support-/Resistanz-Zonen) explizit in der Wahrscheinlichkeitsbewertung der Top-3-Zählungen, in der Begründung ("reasoning") sowie bei der Einordnung der Fibonacci-Schlüsselzonen.
 
 WICHTIG FÜR FIBONACCI-BERECHNUNG:
-Lies für jede der 3 Zählungen die exakten Preis-Pivots (XAGUSD-Kurse aus der Preisachse des Charts) als reine Zahlen ab:
+Lies für jede der 3 Zählungen die exakten Preis-Pivots (${sym}-Kurse aus der Preisachse des Charts) als reine Zahlen ab:
 - "swingA": Startpunkt des relevanten Impuls-/Bezugs-Swings (z. B. Start Welle 1 oder A)
 - "swingB": Endpunkt dieses Bezugs-Swings (z. B. Ende Welle 1 oder A)
 - "swingC": Optionaler Endpunkt der nachfolgenden Korrektur (z. B. Ende Welle 2 oder B) für Extensions, sonst null.
@@ -603,11 +643,11 @@ Unser Server berechnet daraus deterministisch alle Fibonacci-Retracements und -E
 ${contextBlock}${noteBlock}${imagesBlock}
 ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtext außerhalb des JSON) nach exakt diesem Schema:
 {
-  "symbol": "XAGUSD",
+  "symbol": "${sym}",
   "detectedPrice": 31.45,
   "detectedTimeframes": ["15m", "1h"],
   "marketBias": "bullish" | "bearish" | "neutral",
-  "summary": "Prägnante deutsche Gesamteinschätzung (2-4 Sätze) zur aktuellen XAGUSD-Wellenlage inkl. Multi-Timeframe-Abgleich.",
+  "summary": "Prägnante deutsche Gesamteinschätzung (2-4 Sätze) zur aktuellen ${sym}-Wellenlage inkl. Multi-Timeframe-Abgleich.",
   "indicatorSignals": {
     "crocSummary": "Kurze deutsche Auswertung der sichtbaren Croc 3.0 Lochstreifen- & Indikatorsignale über die übergebenen Zeitebenen (z. B. 15m vs. 1h).",
     "timeframeAlignment": "z. B. 1h bullish + 15m Pullback in Croc-Unterstützung (konfluent)",
@@ -635,7 +675,7 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
       }
     }
   ],
-  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) für die nächste XAGUSD-Analyse inkl. Primärzählung, aktuellem Kurs, Schlüssel-Pivots, Croc-Status und Invalidierung."
+  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) für die nächste ${sym}-Analyse inkl. Primärzählung, aktuellem Kurs, Schlüssel-Pivots, Croc-Status und Invalidierung."
 }`;
 }
 
@@ -658,7 +698,14 @@ export function extractJsonObject(rawText) {
   }
 }
 
-export function normalizeAnalysis(raw) {
+export function normalizeAnalysis(raw, symbolOverride = null) {
+  const symbol = sanitizeSymbol(symbolOverride || raw?.symbol || "XAGUSD");
+  const detectedPriceNum = Number(raw?.detectedPrice);
+  const decimals = getDecimalsForSymbol(
+    symbol,
+    Number.isFinite(detectedPriceNum) && detectedPriceNum > 0 ? detectedPriceNum : null
+  );
+
   const biasSet = new Set(["bullish", "bearish", "neutral"]);
   const normalizeBias = (b) => {
     const v = String(b || "neutral").toLowerCase();
@@ -677,12 +724,12 @@ export function normalizeAnalysis(raw) {
       ? c.targets
           .map((t) => ({
             label: String(t?.label || "Ziel").trim(),
-            price: Number.isFinite(Number(t?.price)) ? roundSilver(Number(t.price)) : null,
+            price: Number.isFinite(Number(t?.price)) ? roundPrice(Number(t.price), decimals) : null,
           }))
           .filter((t) => t.price !== null && t.price > 0)
       : [];
 
-    const fibonacci = calculateFibonacciLevels(c.pivots);
+    const fibonacci = calculateFibonacciLevels(c.pivots, decimals);
     const wavePoints = Array.isArray(c.wavePoints)
       ? c.wavePoints
           .map((wp) => {
@@ -694,7 +741,7 @@ export function normalizeAnalysis(raw) {
             const rawType = String(wp?.type || wp?.pos || "").toLowerCase();
             const type = rawType === "high" || rawType === "top" || rawType === "above" ? "high" : "low";
             if (!label || !Number.isFinite(price) || price <= 0) return null;
-            return { label, time: rawTime, ts, price: roundSilver(price), type };
+            return { label, time: rawTime, ts, price: roundPrice(price, decimals), type };
           })
           .filter(Boolean)
           .slice(0, 8)
@@ -707,7 +754,7 @@ export function normalizeAnalysis(raw) {
       wavePhase: String(c.wavePhase || `Szenario ${idx + 1}`).trim(),
       degree: String(c.degree || "Unbekannt").trim(),
       reasoning: String(c.reasoning || "").trim(),
-      invalidation: Number.isFinite(inv) && inv > 0 ? roundSilver(inv) : null,
+      invalidation: Number.isFinite(inv) && inv > 0 ? roundPrice(inv, decimals) : null,
       invalidationReason: String(c.invalidationReason || "").trim(),
       targets,
       pivots: c.pivots || null,
@@ -730,7 +777,6 @@ export function normalizeAnalysis(raw) {
     });
   }
 
-  const detectedPrice = Number(raw.detectedPrice);
   const detectedTimeframes = Array.isArray(raw.detectedTimeframes)
     ? raw.detectedTimeframes.map((tf) => String(tf).trim()).filter(Boolean)
     : [];
@@ -746,8 +792,12 @@ export function normalizeAnalysis(raw) {
   }
 
   return {
-    symbol: "XAGUSD",
-    detectedPrice: Number.isFinite(detectedPrice) && detectedPrice > 0 ? roundSilver(detectedPrice) : null,
+    symbol,
+    decimals,
+    detectedPrice:
+      Number.isFinite(detectedPriceNum) && detectedPriceNum > 0
+        ? roundPrice(detectedPriceNum, decimals)
+        : null,
     detectedTimeframes,
     marketBias: normalizeBias(raw.marketBias || counts[0]?.bias),
     summary: String(raw.summary || "").trim(),
@@ -874,13 +924,14 @@ async function handleAnalyze(request, env) {
     return jsonResponse({ ok: false, error: err.message }, 400, request, env);
   }
 
+  const symbol = sanitizeSymbol(body?.symbol || "XAGUSD");
   const previousContext = body?.previousContext || null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const source = typeof body?.source === "string" ? body.source.trim().slice(0, 40) : "pwa";
   const aiDepth = body?.aiDepth === "deep" ? "deep" : "fast";
   const includeDebug = body?.debug === true;
 
-  const promptText = buildElliottWavePrompt(previousContext, note, images);
+  const promptText = buildElliottWavePrompt(previousContext, note, images, symbol);
 
   const parts = [{ text: promptText }];
   for (const img of images) {
@@ -902,7 +953,7 @@ async function handleAnalyze(request, env) {
     const durationMs = Date.now() - tStart;
 
     const parsedJson = extractJsonObject(rawText);
-    const analysis = normalizeAnalysis(parsedJson);
+    const analysis = normalizeAnalysis(parsedJson, symbol);
 
     // Falls Gemini keine Timeframes liefert, aus den übergebenen Chart-Metadaten ergänzen
     if (analysis.detectedTimeframes.length === 0) {
@@ -913,7 +964,7 @@ async function handleAnalyze(request, env) {
     const entry = {
       id: generateEntryId(),
       createdAt: new Date().toISOString(),
-      symbol: "XAGUSD",
+      symbol,
       source,
       modelUsed,
       aiDepth,
@@ -1021,7 +1072,11 @@ async function handleChat(request, env) {
   }
 
   const includeContext = body?.includeContext !== false;
-  let contextSection = "Kein spezifischer Chart-Kontext angehängt – beantworte die Frage allgemein fundiert mit Fokus auf Silber (XAGUSD), Elliott-Wellen, Fibonacci & Risikomanagement.";
+  const symbol = sanitizeSymbol(
+    body?.symbol || body?.activeAnalysis?.symbol || body?.activeAnalysis?.analysis?.symbol || "XAGUSD"
+  );
+  const decimals = getDecimalsForSymbol(symbol);
+  let contextSection = `Kein spezifischer Chart-Kontext angehängt – beantworte die Frage allgemein fundiert mit Fokus auf **${symbol}**, Elliott-Wellen, Fibonacci & Risikomanagement.`;
 
   if (includeContext) {
     let activeEntry = body?.activeAnalysis || null;
@@ -1029,11 +1084,13 @@ async function handleChat(request, env) {
 
     try {
       const kvItems = await loadHistory(env);
-      if (!activeEntry && kvItems.length > 0) {
-        activeEntry = kvItems[0];
+      const symbolItems = kvItems.filter((it) => sanitizeSymbol(it.symbol || "XAGUSD") === symbol);
+      if (!activeEntry && symbolItems.length > 0) {
+        activeEntry = symbolItems[0];
       }
-      recentItems = kvItems.slice(0, 5).map((it) => ({
+      recentItems = symbolItems.slice(0, 5).map((it) => ({
         id: it.id,
+        symbol: sanitizeSymbol(it.symbol || "XAGUSD"),
         createdAt: it.createdAt,
         source: it.source,
         detectedPrice: it.analysis?.detectedPrice ?? null,
@@ -1050,6 +1107,7 @@ async function handleChat(request, env) {
 
     const sanitizedActive = activeEntry
       ? {
+          symbol: sanitizeSymbol(activeEntry.symbol || symbol),
           createdAt: activeEntry.createdAt,
           source: activeEntry.source,
           note: activeEntry.note,
@@ -1058,17 +1116,17 @@ async function handleChat(request, env) {
       : null;
 
     if (sanitizedActive || recentItems.length > 0) {
-      contextSection = `AKTIVE XAGUSD-ANALYSE:\n${JSON.stringify(
+      contextSection = `AKTIVE ${symbol}-ANALYSE:\n${JSON.stringify(
         sanitizedActive,
         null,
         2
-      )}\n\nLETZTE VERLAUFSEINTRÄGE (max. 5):\n${JSON.stringify(recentItems, null, 2)}`;
+      )}\n\nLETZTE ${symbol}-VERLAUFSEINTRÄGE (max. 5):\n${JSON.stringify(recentItems, null, 2)}`;
     }
   }
 
-  const systemInstruction = `Du bist der zentrale KI-Trading-Co-Pilot der App „Silber EW & Fibo Pilot“ für **Silber (XAGUSD)**.
-Du antwortest präzise, strukturiert und praxisnah auf **Deutsch** (kompakte Absätze, klare Bulletpoints, exakte XAGUSD-Kurse mit 3 Nachkommastellen).
-Du kannst sowohl Rückfragen zur aktuellen/letzten XAGUSD-Analyse (Top-3 Elliott-Wellen-Zählungen, deterministische Fibonacci-Level, Invalidierungen, 15m/1h-Konfluenz, Croc 3.0 Lochstreifen) beantworten als auch darüber hinausgehende Fragen zu Silber, Elliott-Wellen-Regeln, Fibonacci-Strategien, Trade-Management, CRV/Stop-Loss-Szenarien und Makro-Einflüssen.
+  const systemInstruction = `Du bist der zentrale KI-Trading-Co-Pilot der App „EW & Fibo Pilot“ für **${symbol}**.
+Du antwortest präzise, strukturiert und praxisnah auf **Deutsch** (kompakte Absätze, klare Bulletpoints, exakte ${symbol}-Kurse mit ${decimals} Nachkommastellen).
+Du kannst sowohl Rückfragen zur aktuellen/letzten ${symbol}-Analyse (Top-3 Elliott-Wellen-Zählungen, deterministische Fibonacci-Level, Invalidierungen, Multi-Timeframe-Konfluenz, Croc 3.0 Lochstreifen) beantworten als auch darüber hinausgehende Fragen zu ${symbol}, Elliott-Wellen-Regeln, Fibonacci-Strategien, Trade-Management, CRV/Stop-Loss-Szenarien und Makro-Einflüssen.
 Erfinde keine falschen Live-Kurse außerhalb des Kontexts; weise kurz darauf hin, wenn ein aktueller Chart-Snapshot hilfreich wäre.
 
 ${contextSection}`;
@@ -1162,7 +1220,7 @@ function calcRsi14(closes) {
   return Math.round((100 - 100 / (1 + rs)) * 10) / 10;
 }
 
-function calcMacd(closes) {
+function calcMacd(closes, decimals = 3) {
   if (!Array.isArray(closes) || closes.length < 35) return null;
   const ema12 = calcEmaSeries(closes, 12);
   const ema26 = calcEmaSeries(closes, 26);
@@ -1178,13 +1236,13 @@ function calcMacd(closes) {
   const lastSignal = signalSeries[signalSeries.length - 1];
   if (lastSignal === null) return null;
   return {
-    macd: roundSilver(lastMacd),
-    signal: roundSilver(lastSignal),
-    histogram: roundSilver(lastMacd - lastSignal),
+    macd: roundPrice(lastMacd, decimals),
+    signal: roundPrice(lastSignal, decimals),
+    histogram: roundPrice(lastMacd - lastSignal, decimals),
   };
 }
 
-function calcAtr14(bars) {
+function calcAtr14(bars, decimals = 3) {
   const period = 14;
   if (!Array.isArray(bars) || bars.length <= period) return null;
   const trs = [];
@@ -1202,10 +1260,10 @@ function calcAtr14(bars) {
   for (let i = period; i < trs.length; i++) {
     atr = (atr * (period - 1) + trs[i]) / period;
   }
-  return roundSilver(atr);
+  return roundPrice(atr, decimals);
 }
 
-function detectSwingPivots(bars, lookback = 3) {
+function detectSwingPivots(bars, lookback = 3, decimals = 3) {
   const pivots = [];
   if (!Array.isArray(bars) || bars.length < lookback * 2 + 1) return pivots;
 
@@ -1218,16 +1276,16 @@ function detectSwingPivots(bars, lookback = 3) {
       if (bars[j].low <= bars[i].low) isLow = false;
     }
     if (isHigh) {
-      pivots.push({ type: "H", time: bars[i].datetime, price: roundSilver(bars[i].high) });
+      pivots.push({ type: "H", time: bars[i].datetime, price: roundPrice(bars[i].high, decimals) });
     }
     if (isLow) {
-      pivots.push({ type: "L", time: bars[i].datetime, price: roundSilver(bars[i].low) });
+      pivots.push({ type: "L", time: bars[i].datetime, price: roundPrice(bars[i].low, decimals) });
     }
   }
   return pivots.slice(-12);
 }
 
-export function computeIndicatorsForSeries(bars) {
+export function computeIndicatorsForSeries(bars, decimals = 3) {
   if (!Array.isArray(bars) || bars.length === 0) return null;
   const closes = bars.map((b) => b.close);
   const last = bars[bars.length - 1];
@@ -1235,12 +1293,12 @@ export function computeIndicatorsForSeries(bars) {
   const ema50Arr = calcEmaSeries(closes, 50);
   const ema200Arr = calcEmaSeries(closes, 200);
 
-  const ema20 = ema20Arr.length ? roundSilver(ema20Arr[ema20Arr.length - 1]) : null;
-  const ema50 = ema50Arr.length ? roundSilver(ema50Arr[ema50Arr.length - 1]) : null;
-  const ema200 = ema200Arr.length ? roundSilver(ema200Arr[ema200Arr.length - 1]) : null;
+  const ema20 = ema20Arr.length ? roundPrice(ema20Arr[ema20Arr.length - 1], decimals) : null;
+  const ema50 = ema50Arr.length ? roundPrice(ema50Arr[ema50Arr.length - 1], decimals) : null;
+  const ema200 = ema200Arr.length ? roundPrice(ema200Arr[ema200Arr.length - 1], decimals) : null;
   const rsi14 = calcRsi14(closes);
-  const macd = calcMacd(closes);
-  const atr14 = calcAtr14(bars);
+  const macd = calcMacd(closes, decimals);
+  const atr14 = calcAtr14(bars, decimals);
 
   let emaTrend = "neutral";
   if (ema20 !== null && ema50 !== null) {
@@ -1249,11 +1307,11 @@ export function computeIndicatorsForSeries(bars) {
     else emaTrend = "mixed";
   }
 
-  const periodHigh = roundSilver(Math.max(...bars.map((b) => b.high)));
-  const periodLow = roundSilver(Math.min(...bars.map((b) => b.low)));
+  const periodHigh = roundPrice(Math.max(...bars.map((b) => b.high)), decimals);
+  const periodLow = roundPrice(Math.min(...bars.map((b) => b.low)), decimals);
 
   return {
-    lastClose: roundSilver(last.close),
+    lastClose: roundPrice(last.close, decimals),
     lastTime: last.datetime,
     barCount: bars.length,
     periodHigh,
@@ -1265,28 +1323,49 @@ export function computeIndicatorsForSeries(bars) {
     rsi14,
     macd,
     atr14,
-    pivots: detectSwingPivots(bars, 3),
+    pivots: detectSwingPivots(bars, 3, decimals),
     recentCandles: bars.slice(-28).map((b) => ({
       t: b.datetime,
-      o: roundSilver(b.open),
-      h: roundSilver(b.high),
-      l: roundSilver(b.low),
-      c: roundSilver(b.close),
+      o: roundPrice(b.open, decimals),
+      h: roundPrice(b.high, decimals),
+      l: roundPrice(b.low, decimals),
+      c: roundPrice(b.close, decimals),
     })),
   };
 }
 
-async function fetchBiquoteSeries(interval, limit = 90) {
+function toTwelveDataSymbol(symbol) {
+  const clean = sanitizeSymbol(symbol);
+  if (clean.includes("/")) return clean;
+  // 6-stellige Forex-/Metall-/Crypto-Paare wie EURUSD, XAUUSD, BTCUSD -> EUR/USD
+  if (/^(EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY|XAG|XAU|XPT|XPD|BTC|ETH|SOL|XRP)(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|USDT)$/.test(clean)) {
+    return `${clean.slice(0, 3)}/${clean.slice(3)}`;
+  }
+  return clean;
+}
+
+function toTwelveDataInterval(interval) {
+  const norm = normalizeLiveTfLabel(interval);
+  if (norm === "1m") return "1min";
+  if (norm === "5m") return "5min";
+  if (norm === "15m") return "15min";
+  if (norm === "30m") return "30min";
+  if (norm === "1d") return "1day";
+  return norm; // 1h, 4h
+}
+
+async function fetchBiquoteSeries(symbol, interval, limit = 90) {
+  const sym = sanitizeSymbol(symbol);
   const normInterval = normalizeLiveTfLabel(interval);
   const safeLimit = Math.min(250, Math.max(30, Math.round(Number(limit) || 90)));
-  const cacheKey = `${normInterval}:${safeLimit}`;
+  const cacheKey = `bq:${sym}:${normInterval}:${safeLimit}`;
   const now = Date.now();
   const cached = memoryOhlcCache.get(cacheKey);
   if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS) {
     return cached.bars;
   }
 
-  const url = `https://biquote.io/api/XAGUSD/ohlc?interval=${encodeURIComponent(
+  const url = `https://biquote.io/api/${encodeURIComponent(sym)}/ohlc?interval=${encodeURIComponent(
     normInterval
   )}&limit=${safeLimit}`;
 
@@ -1296,7 +1375,7 @@ async function fetchBiquoteSeries(interval, limit = 90) {
       method: "GET",
       headers: {
         Accept: "application/json",
-        "User-Agent": "SilberEWPilot/1.0",
+        "User-Agent": "EWFiboPilot/2.0",
       },
     },
     LIVE_FEED_TIMEOUT_MS
@@ -1312,10 +1391,10 @@ async function fetchBiquoteSeries(interval, limit = 90) {
 
   if (!res.ok) {
     const detail = data?.message || data?.error || rawBody.slice(0, 180) || `HTTP ${res.status}`;
-    throw new Error(`Biquote XAGUSD (${normInterval}, HTTP ${res.status}): ${detail}`);
+    throw new Error(`Biquote ${sym} (${normInterval}, HTTP ${res.status}): ${detail}`);
   }
   if (!Array.isArray(data?.bars) || data.bars.length === 0) {
-    throw new Error(`Keine OHLC-Daten von Biquote für XAGUSD (${normInterval}) erhalten.`);
+    throw new Error(`Keine OHLC-Daten von Biquote für ${sym} (${normInterval}) erhalten.`);
   }
 
   // Biquote liefert neueste zuerst -> chronologisch umkehren (älteste -> neueste) & deduplizieren
@@ -1350,15 +1429,109 @@ async function fetchBiquoteSeries(interval, limit = 90) {
       return true;
     });
 
-  if (bars.length < 20) {
-    throw new Error(`Zu wenige gültige XAGUSD-Kerzen für ${normInterval} (${bars.length}).`);
+  if (bars.length < 15) {
+    throw new Error(`Zu wenige gültige ${sym}-Kerzen für ${normInterval} (${bars.length}).`);
   }
 
   memoryOhlcCache.set(cacheKey, { fetchedAt: now, bars });
   return bars;
 }
 
-async function fetchLiveXagSnapshot(requestedTimeframes) {
+async function fetchTwelveDataSeries(apiKey, symbol, interval, limit = 90) {
+  const sym = sanitizeSymbol(symbol);
+  const tdSym = toTwelveDataSymbol(sym);
+  const normInterval = normalizeLiveTfLabel(interval);
+  const tdInterval = toTwelveDataInterval(normInterval);
+  const safeLimit = Math.min(250, Math.max(30, Math.round(Number(limit) || 90)));
+  const cacheKey = `td:${sym}:${normInterval}:${safeLimit}`;
+  const now = Date.now();
+  const cached = memoryOhlcCache.get(cacheKey);
+  if (cached && now - cached.fetchedAt < OHLC_CACHE_TTL_MS * 2) {
+    return cached.bars;
+  }
+
+  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(
+    tdSym
+  )}&interval=${encodeURIComponent(tdInterval)}&outputsize=${safeLimit}&apikey=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "EWFiboPilot/2.0",
+      },
+    },
+    LIVE_FEED_TIMEOUT_MS
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.status === "error" || !Array.isArray(data?.values)) {
+    const detail = data?.message || `HTTP ${res.status}`;
+    throw new Error(`Twelve Data ${tdSym} (${tdInterval}): ${detail}`);
+  }
+
+  const seenTimes = new Set();
+  const bars = data.values
+    .map((v) => {
+      const dt = String(v.datetime || "").trim();
+      const iso = dt.includes(" ") ? dt.replace(" ", "T") + "Z" : dt + "T00:00:00Z";
+      const ms = Date.parse(iso);
+      const time = Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+      return {
+        time,
+        datetime: dt,
+        open: Number(v.open),
+        high: Number(v.high),
+        low: Number(v.low),
+        close: Number(v.close),
+      };
+    })
+    .filter(
+      (b) =>
+        b.time !== null &&
+        Number.isFinite(b.open) &&
+        Number.isFinite(b.high) &&
+        Number.isFinite(b.low) &&
+        Number.isFinite(b.close) &&
+        b.close > 0
+    )
+    .reverse()
+    .filter((b) => {
+      if (seenTimes.has(b.time)) return false;
+      seenTimes.add(b.time);
+      return true;
+    });
+
+  if (bars.length < 15) {
+    throw new Error(`Zu wenige gültige Twelve-Data-Kerzen für ${tdSym} (${tdInterval}: ${bars.length}).`);
+  }
+
+  memoryOhlcCache.set(cacheKey, { fetchedAt: now, bars });
+  return bars;
+}
+
+async function fetchAssetSeries(env, symbol, interval, limit = 90) {
+  const sym = sanitizeSymbol(symbol);
+  try {
+    const bars = await fetchBiquoteSeries(sym, interval, limit);
+    return { bars, provider: `Biquote (${sym})` };
+  } catch (bqErr) {
+    if (env?.TWELVEDATA_API_KEY) {
+      try {
+        const bars = await fetchTwelveDataSeries(env.TWELVEDATA_API_KEY, sym, interval, limit);
+        return { bars, provider: `Twelve Data (${sym})` };
+      } catch (tdErr) {
+        throw new Error(`${bqErr.message} · Fallback: ${tdErr.message}`);
+      }
+    }
+    throw bqErr;
+  }
+}
+
+async function fetchLiveAssetSnapshot(env, symbol, requestedTimeframes) {
+  const sym = sanitizeSymbol(symbol);
   const allowed = new Set(["1m", "5m", "15m", "30m", "1h", "4h", "1d"]);
   const normalized = Array.isArray(requestedTimeframes)
     ? requestedTimeframes.map((tf) => normalizeLiveTfLabel(tf)).filter((tf) => allowed.has(tf))
@@ -1366,29 +1539,36 @@ async function fetchLiveXagSnapshot(requestedTimeframes) {
 
   const finalIntervals = normalized.length > 0 ? normalized.slice(0, 6) : DEFAULT_LIVE_TIMEFRAMES;
 
-  const results = await Promise.all(
+  const rawResults = await Promise.all(
     finalIntervals.map(async (interval) => {
-      const bars = await fetchBiquoteSeries(interval, 90);
-      return {
-        interval,
-        label: interval,
-        metrics: computeIndicatorsForSeries(bars),
-      };
+      const { bars, provider } = await fetchAssetSeries(env, sym, interval, 90);
+      return { interval, bars, provider };
     })
   );
 
+  const sampleClose = rawResults[0]?.bars?.[rawResults[0].bars.length - 1]?.close ?? null;
+  const decimals = getDecimalsForSymbol(sym, sampleClose);
+
+  const results = rawResults.map(({ interval, bars }) => ({
+    interval,
+    label: interval,
+    metrics: computeIndicatorsForSeries(bars, decimals),
+  }));
+
   return {
     fetchedAt: new Date().toISOString(),
-    symbol: "XAGUSD",
-    provider: "Biquote (XAGUSD Spot)",
+    symbol: sym,
+    decimals,
+    provider: rawResults[0]?.provider || `Live OHLC (${sym})`,
     livePrice: results[0]?.metrics?.lastClose ?? null,
     series: results,
   };
 }
 
 function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMetas) {
+  const sym = sanitizeSymbol(liveSnapshot?.symbol || "XAGUSD");
   const contextBlock = previousContext
-    ? `\nBISHERIGER XAGUSD-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der Kurs eine Schlüsselmarke gebrochen hat):\n${
+    ? `\nBISHERIGER ${sym}-KONTEXT (aus vorheriger Analyse – bitte konsistent fortführen oder begründet invalidieren, falls der Kurs eine Schlüsselmarke gebrochen hat):\n${
         typeof previousContext === "string"
           ? previousContext
           : JSON.stringify(previousContext, null, 2)
@@ -1420,10 +1600,10 @@ function buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, imageMe
     last16Candles: s.metrics.recentCandles.slice(-16),
   }));
 
-  return `Du bist ein hochspezialisierter technischer Analyst für **Silber (XAGUSD)** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
+  return `Du bist ein hochspezialisierter technischer Analyst für **${sym}** nach der **Elliott-Wellen-Theorie** (Impulse 1-2-3-4-5, Diagonalen, Korrekturen ABC / WXY / Triangle) und Fibonacci-Strukturen.
 
 AUFGABE – KONSISTENTE MULTI-SCALE TOP-DOWN-ANALYSE (ALLE 3 EBENEN IN EINEM JSON):
-Analysiere den aktuellen Silberpreis (**XAGUSD**, exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über alle 6 Zeitebenen (${liveSnapshot.series
+Analysiere den aktuellen Kurs von **${sym}** (exakter Live-Kurs: **${liveSnapshot.livePrice}**) anhand der nachfolgenden **exakten Live-OHLC-Kerzendaten, Swing-Pivots und deterministischen Indikatoren (EMA 20/50, RSI 14, MACD, ATR 14)** über alle ${liveSnapshot.series.length} Zeitebenen (${liveSnapshot.series
     .map((s) => s.label)
     .join(", ")}).
 
@@ -1434,12 +1614,12 @@ Erstelle **3 in sich konsistente Zoom-Ebenen** (Top-Down von groß nach klein):
 
 Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%), exakte Swing-Pivots ("swingA", "swingB", "swingC") für unsere deterministische Fibonacci-Berechnung **sowie 3–6 chronologische "wavePoints"** (aus den übergebenen "detectedSwingPivots" / "last16Candles" mit exaktem Zeitstempel "time", "price", "type": "high"|"low" und kurzem Wellen-Label wie "1", "2", "3", "(iv)", "A", "B", "C" – **ohne "0"** als Startlabel) zum Einzeichnen direkt an den Chart-Kerzen!
 
-LIVE-MARKTDATEN (XAGUSD):
+LIVE-MARKTDATEN (${sym}):
 ${JSON.stringify(compactSeries)}
 ${contextBlock}${noteBlock}${imagesBlock}
 ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtext außerhalb des JSON) nach exakt diesem Schema:
 {
-  "symbol": "XAGUSD",
+  "symbol": "${sym}",
   "detectedPrice": ${liveSnapshot.livePrice || 31.45},
   "scales": {
     "macro": {
@@ -1483,14 +1663,15 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
       "counts": [ /* exakt 3 Zählungen mit engen Intraday-Pivots & enger Invalidierung, Summe = 100% */ ]
     }
   },
-  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) über alle 3 Ebenen für die nächste XAGUSD-Analyse."
+  "contextUpdate": "Kompakter deutscher Übergabe-Kontext (3-5 Zeilen) über alle 3 Ebenen für die nächste ${sym}-Analyse."
 }`;
 }
 
 export function normalizeMultiScaleAnalysis(raw, liveSnapshot) {
+  const sym = sanitizeSymbol(liveSnapshot?.symbol || raw?.symbol || "XAGUSD");
   const scalesRaw = raw?.scales && typeof raw.scales === "object" ? raw.scales : null;
   if (!scalesRaw) {
-    return normalizeAnalysis(raw);
+    return normalizeAnalysis(raw, sym);
   }
 
   const tfMap = {
@@ -1503,16 +1684,19 @@ export function normalizeMultiScaleAnalysis(raw, liveSnapshot) {
   for (const key of ["macro", "standard", "intraday"]) {
     const block = scalesRaw[key];
     if (block && Array.isArray(block.counts) && block.counts.length > 0) {
-      scales[key] = normalizeAnalysis({
-        symbol: "XAGUSD",
-        detectedPrice: liveSnapshot?.livePrice ?? raw.detectedPrice,
-        detectedTimeframes: tfMap[key],
-        marketBias: block.marketBias,
-        summary: block.summary,
-        indicatorSignals: block.indicatorSignals,
-        counts: block.counts,
-        contextUpdate: raw.contextUpdate || block.summary || "",
-      });
+      scales[key] = normalizeAnalysis(
+        {
+          symbol: sym,
+          detectedPrice: liveSnapshot?.livePrice ?? raw.detectedPrice,
+          detectedTimeframes: tfMap[key],
+          marketBias: block.marketBias,
+          summary: block.summary,
+          indicatorSignals: block.indicatorSignals,
+          counts: block.counts,
+          contextUpdate: raw.contextUpdate || block.summary || "",
+        },
+        sym
+      );
     }
   }
 
@@ -1523,6 +1707,8 @@ export function normalizeMultiScaleAnalysis(raw, liveSnapshot) {
 
   return {
     ...base,
+    symbol: sym,
+    decimals: liveSnapshot?.decimals ?? base.decimals,
     detectedPrice: liveSnapshot?.livePrice ?? base.detectedPrice,
     detectedTimeframes: liveSnapshot?.series?.map((s) => s.label) || base.detectedTimeframes,
     contextUpdate: String(raw.contextUpdate || base.contextUpdate || "").trim(),
@@ -1557,6 +1743,7 @@ async function handleAnalyzeLive(request, env) {
     }
   }
 
+  const symbol = sanitizeSymbol(body?.symbol || "XAGUSD");
   const previousContext = body?.previousContext || null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const rawMode = String(body?.analysisMode || "standard").toLowerCase();
@@ -1566,7 +1753,11 @@ async function handleAnalyzeLive(request, env) {
 
   try {
     const tLive0 = Date.now();
-    const liveSnapshot = await fetchLiveXagSnapshot(body?.timeframes || DEFAULT_LIVE_TIMEFRAMES);
+    const liveSnapshot = await fetchLiveAssetSnapshot(
+      env,
+      symbol,
+      body?.timeframes || DEFAULT_LIVE_TIMEFRAMES
+    );
     const ohlcMs = Date.now() - tLive0;
     const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
 
@@ -1589,7 +1780,7 @@ async function handleAnalyzeLive(request, env) {
     const parsedJson = extractJsonObject(rawText);
     const analysis = normalizeMultiScaleAnalysis(parsedJson, liveSnapshot);
 
-    // Exakten Live-Kurs aus Twelve Data übernehmen
+    // Exakten Live-Kurs übernehmen
     if (liveSnapshot.livePrice) {
       analysis.detectedPrice = liveSnapshot.livePrice;
     }
@@ -1611,7 +1802,8 @@ async function handleAnalyzeLive(request, env) {
     const entry = {
       id: generateEntryId(),
       createdAt: new Date().toISOString(),
-      symbol: "XAGUSD",
+      symbol,
+      decimals: liveSnapshot.decimals,
       source: images.length > 0 ? "live-hybrid" : "live-ohlc",
       modelUsed,
       imageCount: images.length,
@@ -1646,6 +1838,7 @@ async function handleAnalyzeLive(request, env) {
         ...(includeDebug
           ? {
               debug: {
+                symbol,
                 provider: liveSnapshot.provider,
                 ohlcMs,
                 timeframes: liveSnapshot.series.map((s) => s.label),
@@ -1680,47 +1873,101 @@ async function handleAnalyzeLive(request, env) {
 }
 
 async function handleGetPrice(request, env) {
+  const reqUrl = new URL(request.url);
+  const symbol = sanitizeSymbol(reqUrl.searchParams.get("symbol") || "XAGUSD");
   const now = Date.now();
-  if (memoryPriceCache.data && now - memoryPriceCache.fetchedAt < PRICE_CACHE_TTL_MS) {
-    return jsonResponse(memoryPriceCache.data, 200, request, env);
+  const cached = memoryPriceCache.get(symbol);
+  if (cached && now - cached.fetchedAt < cached.ttlMs) {
+    return jsonResponse(cached.data, 200, request, env);
   }
 
+  // 1. Primär: Biquote (kostenlos, ohne Rate-Limit, 5s Cache)
   try {
-    const url = "https://biquote.io/api/XAGUSD/ohlc?interval=1m&limit=2";
+    const url = `https://biquote.io/api/${encodeURIComponent(symbol)}/ohlc?interval=1m&limit=2`;
     const res = await fetchWithTimeout(
       url,
       {
         method: "GET",
-        headers: { Accept: "application/json", "User-Agent": "SilberEWPilot/1.0" },
+        headers: { Accept: "application/json", "User-Agent": "EWFiboPilot/2.0" },
       },
       8_000
     );
     if (!res.ok) {
-      throw new Error(`Biquote Price HTTP ${res.status}`);
+      throw new Error(`Biquote Price ${symbol} HTTP ${res.status}`);
     }
     const data = await res.json();
     const latest = Array.isArray(data?.bars) ? data.bars[0] : null;
     const prev = Array.isArray(data?.bars) ? data.bars[1] : null;
     const price = Number(latest?.close);
     if (!Number.isFinite(price) || price <= 0) {
-      throw new Error("Kein gültiger XAGUSD-Kurs erhalten.");
+      throw new Error(`Kein gültiger ${symbol}-Kurs von Biquote erhalten.`);
     }
+    const decimals = getDecimalsForSymbol(symbol, price);
     const prevClose = Number(prev?.close);
     const payload = {
       ok: true,
-      symbol: "XAGUSD",
-      price: roundSilver(price),
-      open: Number.isFinite(Number(latest?.open)) ? roundSilver(Number(latest.open)) : roundSilver(price),
-      high: Number.isFinite(Number(latest?.high)) ? roundSilver(Number(latest.high)) : roundSilver(price),
-      low: Number.isFinite(Number(latest?.low)) ? roundSilver(Number(latest.low)) : roundSilver(price),
-      prevClose: Number.isFinite(prevClose) && prevClose > 0 ? roundSilver(prevClose) : null,
+      symbol,
+      decimals,
+      provider: `Biquote (${symbol})`,
+      price: roundPrice(price, decimals),
+      open: Number.isFinite(Number(latest?.open)) ? roundPrice(Number(latest.open), decimals) : roundPrice(price, decimals),
+      high: Number.isFinite(Number(latest?.high)) ? roundPrice(Number(latest.high), decimals) : roundPrice(price, decimals),
+      low: Number.isFinite(Number(latest?.low)) ? roundPrice(Number(latest.low), decimals) : roundPrice(price, decimals),
+      prevClose: Number.isFinite(prevClose) && prevClose > 0 ? roundPrice(prevClose, decimals) : null,
       timestamp: new Date().toISOString(),
     };
-    memoryPriceCache = { fetchedAt: now, data: payload };
+    memoryPriceCache.set(symbol, { fetchedAt: now, ttlMs: PRICE_CACHE_TTL_MS, data: payload });
     return jsonResponse(payload, 200, request, env);
-  } catch (err) {
+  } catch (bqErr) {
+    // 2. Fallback: Twelve Data /quote (für Aktien/EU-Ticker, 20s Cache wegen 8 req/min Free-Limit)
+    if (env?.TWELVEDATA_API_KEY) {
+      try {
+        const tdSym = toTwelveDataSymbol(symbol);
+        const tdUrl = `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(
+          tdSym
+        )}&apikey=${encodeURIComponent(env.TWELVEDATA_API_KEY)}`;
+        const tdRes = await fetchWithTimeout(
+          tdUrl,
+          { method: "GET", headers: { Accept: "application/json", "User-Agent": "EWFiboPilot/2.0" } },
+          9_000
+        );
+        const tdData = await tdRes.json().catch(() => null);
+        const price = Number(tdData?.close);
+        if (!tdRes.ok || tdData?.status === "error" || !Number.isFinite(price) || price <= 0) {
+          throw new Error(tdData?.message || `Twelve Data HTTP ${tdRes.status}`);
+        }
+        const decimals = getDecimalsForSymbol(symbol, price);
+        const prevClose = Number(tdData?.previous_close);
+        const payload = {
+          ok: true,
+          symbol,
+          name: typeof tdData?.name === "string" ? tdData.name.trim() : null,
+          decimals,
+          provider: `Twelve Data (${tdSym})`,
+          price: roundPrice(price, decimals),
+          open: Number.isFinite(Number(tdData?.open)) ? roundPrice(Number(tdData.open), decimals) : roundPrice(price, decimals),
+          high: Number.isFinite(Number(tdData?.high)) ? roundPrice(Number(tdData.high), decimals) : roundPrice(price, decimals),
+          low: Number.isFinite(Number(tdData?.low)) ? roundPrice(Number(tdData.low), decimals) : roundPrice(price, decimals),
+          prevClose: Number.isFinite(prevClose) && prevClose > 0 ? roundPrice(prevClose, decimals) : null,
+          timestamp: new Date().toISOString(),
+        };
+        memoryPriceCache.set(symbol, { fetchedAt: now, ttlMs: 20_000, data: payload });
+        return jsonResponse(payload, 200, request, env);
+      } catch (tdErr) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: `Symbol "${symbol}" nicht gefunden (${bqErr.message} · Twelve Data: ${tdErr.message})`,
+          },
+          502,
+          request,
+          env
+        );
+      }
+    }
+
     return jsonResponse(
-      { ok: false, error: err.message || "Live-Kurs konnte nicht geladen werden." },
+      { ok: false, error: bqErr.message || "Live-Kurs konnte nicht geladen werden." },
       502,
       request,
       env
@@ -1730,6 +1977,7 @@ async function handleGetPrice(request, env) {
 
 async function handleGetOhlc(request, env) {
   const url = new URL(request.url);
+  const symbol = sanitizeSymbol(url.searchParams.get("symbol") || "XAGUSD");
   const rawInterval = url.searchParams.get("interval") || "1h";
   const intervalMap = { "1": "1m", "15": "15m", "60": "1h", "240": "4h", D: "1d" };
   const mapped = intervalMap[rawInterval] || normalizeLiveTfLabel(rawInterval);
@@ -1738,7 +1986,9 @@ async function handleGetOhlc(request, env) {
   const limit = Math.min(250, Math.max(40, Number(url.searchParams.get("limit")) || 180));
 
   try {
-    const bars = await fetchBiquoteSeries(interval, limit);
+    const { bars, provider } = await fetchAssetSeries(env, symbol, interval, limit);
+    const last = bars[bars.length - 1];
+    const decimals = getDecimalsForSymbol(symbol, last.close);
     const closes = bars.map((b) => b.close);
     const ema20Arr = calcEmaSeries(closes, 20);
     const ema50Arr = calcEmaSeries(closes, 50);
@@ -1747,27 +1997,27 @@ async function handleGetOhlc(request, env) {
     const ema50 = [];
     for (let i = 0; i < bars.length; i++) {
       if (ema20Arr[i] !== null && ema20Arr[i] !== undefined) {
-        ema20.push({ time: bars[i].time, value: roundSilver(ema20Arr[i]) });
+        ema20.push({ time: bars[i].time, value: roundPrice(ema20Arr[i], decimals) });
       }
       if (ema50Arr[i] !== null && ema50Arr[i] !== undefined) {
-        ema50.push({ time: bars[i].time, value: roundSilver(ema50Arr[i]) });
+        ema50.push({ time: bars[i].time, value: roundPrice(ema50Arr[i], decimals) });
       }
     }
 
-    const last = bars[bars.length - 1];
     return jsonResponse(
       {
         ok: true,
-        symbol: "XAGUSD",
-        provider: "Biquote (XAGUSD Spot)",
+        symbol,
+        decimals,
+        provider,
         interval,
-        livePrice: roundSilver(last.close),
+        livePrice: roundPrice(last.close, decimals),
         bars: bars.map((b) => ({
           time: b.time,
-          open: roundSilver(b.open),
-          high: roundSilver(b.high),
-          low: roundSilver(b.low),
-          close: roundSilver(b.close),
+          open: roundPrice(b.open, decimals),
+          high: roundPrice(b.high, decimals),
+          low: roundPrice(b.low, decimals),
+          close: roundPrice(b.close, decimals),
         })),
         ema20,
         ema50,
@@ -1780,6 +2030,92 @@ async function handleGetOhlc(request, env) {
     return jsonResponse(
       { ok: false, error: err.message || "OHLC-Daten konnten nicht geladen werden." },
       502,
+      request,
+      env
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// KV Favorites Helpers & Route Handlers (Geräteübergreifender Sync)
+// ---------------------------------------------------------------------------
+
+export function sanitizeFavoritesList(rawList) {
+  if (!Array.isArray(rawList)) return DEFAULT_FAVORITES;
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const symbol = sanitizeSymbol(typeof item === "string" ? item : item?.symbol);
+    if (!symbol || seen.has(symbol)) continue;
+    seen.add(symbol);
+    const name = String(item?.name || symbol).trim().slice(0, 40) || symbol;
+    const rawBadge = String(item?.badge || "").trim();
+    const badge = (rawBadge || symbol.slice(0, 2)).slice(0, 4);
+    const tvSymbol = String(item?.tvSymbol || symbol)
+      .trim()
+      .replace(/[^A-Za-z0-9:._/-]/g, "")
+      .slice(0, 32) || symbol;
+    out.push({ symbol, name, badge, tvSymbol });
+    if (out.length >= MAX_FAVORITES) break;
+  }
+  return out.length > 0 ? out : DEFAULT_FAVORITES;
+}
+
+async function loadFavorites(env) {
+  if (!env?.EW_HISTORY) return DEFAULT_FAVORITES;
+  try {
+    const stored = await env.EW_HISTORY.get(FAVORITES_KEY, "json");
+    if (Array.isArray(stored) && stored.length > 0) {
+      return sanitizeFavoritesList(stored);
+    }
+  } catch {
+    // Fallback auf Defaults
+  }
+  return DEFAULT_FAVORITES;
+}
+
+async function handleGetFavorites(request, env) {
+  try {
+    const favorites = await loadFavorites(env);
+    return jsonResponse({ ok: true, count: favorites.length, favorites }, 200, request, env);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Favoriten konnten nicht geladen werden." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
+async function handlePutFavorites(request, env) {
+  if (!env?.EW_HISTORY) {
+    return jsonResponse(
+      { ok: false, error: "KV-Namespace EW_HISTORY ist nicht gebunden." },
+      500,
+      request,
+      env
+    );
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Ungültiger JSON-Body." }, 400, request, env);
+  }
+  const list = Array.isArray(body?.favorites) ? body.favorites : Array.isArray(body) ? body : null;
+  if (!list || list.length === 0) {
+    return jsonResponse({ ok: false, error: "Mindestens 1 Favorit erforderlich." }, 400, request, env);
+  }
+
+  const favorites = sanitizeFavoritesList(list);
+  try {
+    await env.EW_HISTORY.put(FAVORITES_KEY, JSON.stringify(favorites));
+    return jsonResponse({ ok: true, count: favorites.length, favorites }, 200, request, env);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "Favoriten konnten nicht gespeichert werden." },
+      500,
       request,
       env
     );
@@ -1806,8 +2142,8 @@ export default {
       return jsonResponse(
         {
           ok: true,
-          service: "Silber EW & Fibo Pilot Worker",
-          symbol: "XAGUSD",
+          service: "EW & Fibo Pilot Worker",
+          multiAsset: true,
           kvBound: Boolean(env.EW_HISTORY),
           twelveDataConfigured: Boolean(env.TWELVEDATA_API_KEY),
           timestamp: new Date().toISOString(),
@@ -1838,6 +2174,14 @@ export default {
 
     if (request.method === "GET" && pathname === "/history") {
       return handleGetHistory(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/favorites") {
+      return handleGetFavorites(request, env);
+    }
+
+    if (request.method === "PUT" && pathname === "/favorites") {
+      return handlePutFavorites(request, env);
     }
 
     if (request.method === "GET" && pathname === "/ohlc") {

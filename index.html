@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#090d16" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Silber EW" />
-  <meta name="description" content="Silber EW & Fibo Pilot – Top-3 Elliott-Wellen-Zählungen und deterministische Fibonacci-Level exklusiv für XAGUSD." />
+  <meta name="apple-mobile-web-app-title" content="EW Pilot" />
+  <meta name="description" content="EW & Fibo Pilot – Multi-Asset Top-3 Elliott-Wellen-Zählungen und deterministische Fibonacci-Level für Rohstoffe, Forex, Krypto & Aktien." />
 
-  <title>Silber EW &amp; Fibo Pilot · XAGUSD</title>
+  <title>EW &amp; Fibo Pilot</title>
 
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon-512.svg" />
@@ -21,12 +21,31 @@
     <!-- Top Bar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">Ag</div>
+        <div id="brandBadge" class="brand-badge" aria-hidden="true">Ag</div>
         <div class="brand-text">
-          <h1>Silber EW &amp; Fibo Pilot</h1>
+          <h1>EW &amp; Fibo Pilot</h1>
           <div class="brand-sub">
-            <span class="pill pill-silver">XAGUSD</span>
-            <span id="headerLiveTicker" class="live-ring-wrap" title="Aktueller XAGUSD Spot-Kurs (umlaufender 8s-Fortschrittsrahmen)">
+            <div id="symbolSwitcherWrap" class="symbol-switcher-wrap">
+              <button
+                type="button"
+                id="symbolSwitcherBtn"
+                class="pill pill-silver symbol-switcher-btn"
+                title="Asset wechseln oder Favoriten verwalten"
+                aria-expanded="false"
+                aria-haspopup="menu"
+              >
+                <span id="activeSymbolText">XAGUSD</span>
+                <span class="symbol-caret" aria-hidden="true">▾</span>
+              </button>
+              <div id="symbolDropdown" class="symbol-dropdown hidden" role="menu">
+                <div id="symbolDropdownList" class="symbol-dropdown-list"></div>
+                <div class="menu-divider" role="separator"></div>
+                <button type="button" id="openFavoritesBtn" class="menu-item" role="menuitem">
+                  <span>★ Favoriten verwalten…</span>
+                </button>
+              </div>
+            </div>
+            <span id="headerLiveTicker" class="live-ring-wrap" title="Aktueller Live-Kurs (umlaufender 8s-Fortschrittsrahmen)">
               <span class="live-ring-inner">
                 <strong id="headerLivePrice" class="header-live-price">—</strong>
               </span>
@@ -41,8 +60,8 @@
           type="button"
           id="openChatModalBtn"
           class="btn-circle btn-gemini"
-          title="XAGUSD KI-Chat öffnen"
-          aria-label="XAGUSD KI-Chat öffnen"
+          title="KI-Chat öffnen"
+          aria-label="KI-Chat öffnen"
         >
           <svg class="gemini-icon" viewBox="0 0 28 28" width="20" height="20" aria-hidden="true">
             <defs>
@@ -63,12 +82,16 @@
             type="button"
             id="menuBtn"
             class="btn-circle btn-gear"
-            title="Menü (Verlauf, Sync, Setup)"
+            title="Menü (Favoriten, Verlauf, Sync, Einstellungen)"
             aria-label="Menü öffnen"
             aria-expanded="false"
             aria-haspopup="menu"
           >☰</button>
           <div id="appMenuDropdown" class="menu-dropdown hidden" role="menu">
+            <button type="button" id="menuFavoritesBtn" class="menu-item" role="menuitem">
+              <span>★ Favoriten</span>
+              <span id="favoritesCountBadge" class="pill pill-muted">6</span>
+            </button>
             <button type="button" id="menuHistoryBtn" class="menu-item" role="menuitem">
               <span>🕒 Verlauf</span>
               <span id="historyCountBadge" class="pill pill-muted">0</span>
@@ -347,7 +370,7 @@
               <p id="resultMeta" class="muted-sm"></p>
             </div>
             <div class="result-price-box" id="resultPriceBox">
-              <span class="price-label">XAGUSD</span>
+              <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
               <strong id="resultPrice">—</strong>
               <span id="resultPriceTime" class="price-time"></span>
             </div>
@@ -374,7 +397,7 @@
         <!-- Empty Result State -->
         <section id="emptyResultState" class="card empty-state">
           <div class="empty-icon" aria-hidden="true">∿</div>
-          <h3>Bereit für deine XAGUSD-Analyse</h3>
+          <h3 id="emptyResultTitle">Bereit für deine XAGUSD-Analyse</h3>
           <p class="muted-sm">Klicke oben auf <strong>⚡ Live-Analyse</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
         </section>
       </div>
@@ -455,6 +478,10 @@
       <div class="modal-header">
         <div class="title-with-tip">
           <h2 id="historyHeading">Verlauf</h2>
+          <div id="historyFilterGroup" class="tv-tf-group" role="group" aria-label="Verlauf filtern">
+            <button type="button" class="tv-tf-btn active" data-history-filter="current" id="historyFilterCurrentBtn">XAGUSD</button>
+            <button type="button" class="tv-tf-btn" data-history-filter="all">Alle</button>
+          </div>
           <button
             type="button"
             class="info-tip has-tooltip"
@@ -468,6 +495,66 @@
         <div id="historyList" class="history-list">
           <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Favoriten Popup Modal (Cloud-Synced via Cloudflare KV) -->
+  <div id="favoritesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="favoritesHeading">
+    <div class="modal favorites-modal">
+      <div class="modal-header">
+        <div class="title-with-tip">
+          <h2 id="favoritesHeading">★ Favoriten verwalten</h2>
+          <button
+            type="button"
+            class="info-tip has-tooltip"
+            aria-label="Info zu Favoriten"
+            data-tooltip="Wird automatisch via Cloudflare KV zwischen MacBook &amp; Smartphone synchronisiert. Unterstützt Rohstoffe (XAGUSD, XAUUSD), Forex (EURUSD), Krypto (BTCUSD) &amp; Aktien (NVDA, AAPL, TSLA, SAP.DE)."
+          >ⓘ</button>
+        </div>
+        <button type="button" id="closeFavoritesModalBtn" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="addFavoriteForm" class="favorite-add-form">
+          <div class="fav-form-grid">
+            <div class="field-group">
+              <label for="favSymbolInput" class="field-label">Ticker / Symbol</label>
+              <input
+                type="text"
+                id="favSymbolInput"
+                class="input"
+                required
+                maxlength="24"
+                placeholder="z. B. TSLA, MSFT, XAUUSD, EURUSD"
+                autocomplete="off"
+              />
+            </div>
+            <div class="field-group">
+              <label for="favNameInput" class="field-label">Anzeigename (optional)</label>
+              <input
+                type="text"
+                id="favNameInput"
+                class="input"
+                maxlength="40"
+                placeholder="z. B. Tesla"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+          <div class="fav-form-actions">
+            <button type="submit" id="addFavoriteBtn" class="btn btn-primary btn-sm">
+              <span id="addFavoriteSpinner" class="spinner hidden" aria-hidden="true"></span>
+              <span id="addFavoriteBtnLabel">+ Prüfen &amp; Hinzufügen</span>
+            </button>
+            <span class="muted-sm">Live-Kurs wird vor dem Speichern geprüft</span>
+          </div>
+          <div id="favoriteFormStatus" class="status-box hidden" role="status"></div>
+        </form>
+
+        <div class="fav-list-header">
+          <span class="field-label">Gespeicherte Favoriten (Cloud-Sync)</span>
+        </div>
+        <div id="favoritesList" class="favorites-list"></div>
       </div>
     </div>
   </div>
