@@ -90,7 +90,7 @@ kbd {
 }
 
 .app-shell {
-  max-width: 1280px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 12px 14px calc(28px + env(safe-area-inset-bottom));
 }
@@ -281,17 +281,104 @@ kbd {
   overflow-y: auto;
 }
 
-/* Global Sticky Zoom- & Szenario-Bar */
+/* Burger Menu Dropdown & History Modal */
+.menu-wrap {
+  position: relative;
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 215px;
+  background: #111827;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 80;
+}
+
+.menu-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+
+.menu-item:hover {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.history-modal {
+  max-width: 560px;
+}
+
+/* Analyze Button Revolving Conic-Gradient during Analysis */
+@property --analyze-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes analyze-ring-spin {
+  from {
+    --analyze-angle: 0deg;
+  }
+  to {
+    --analyze-angle: 360deg;
+  }
+}
+
+.analyze-ring-wrap {
+  padding: 0;
+  border-radius: calc(var(--radius-md) + 2px);
+  transition: padding 0.15s ease;
+}
+
+.analyze-ring-wrap.is-running {
+  padding: 2.5px;
+  background: conic-gradient(
+    from var(--analyze-angle),
+    #38bdf8 0deg,
+    #a855f7 120deg,
+    #10b981 240deg,
+    #38bdf8 360deg
+  );
+  animation: analyze-ring-spin 1.6s linear infinite;
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.35);
+}
+
+.analyze-ring-wrap.is-running .btn-primary:disabled {
+  opacity: 0.92;
+  background: #0f172a;
+}
+
+/* Global Sticky Zoom- & Szenario-Bar (2 Reihen) */
 .sticky-zoom-bar {
   position: sticky;
   top: 72px;
   z-index: 35;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px;
   margin-bottom: 14px;
   background: rgba(15, 23, 42, 0.92);
   backdrop-filter: blur(12px);
@@ -301,18 +388,12 @@ kbd {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
-.sticky-zoom-group {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-  flex: 1 1 280px;
-}
-
+.sticky-zoom-group,
 .sticky-scenario-group {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-  flex: 1 1 280px;
+  gap: 6px;
+  width: 100%;
 }
 
 .sticky-zoom-btn,
@@ -2264,11 +2345,6 @@ kbd {
 
 @media (min-width: 980px) {
   .main-grid {
-    grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.75fr);
-  }
-
-  .sidebar-col {
-    position: sticky;
-    top: 84px;
+    grid-template-columns: 1fr;
   }
 }

@@ -58,13 +58,32 @@
             />
           </svg>
         </button>
-        <button
-          type="button"
-          id="openSettingsBtn"
-          class="btn-circle btn-gear"
-          title="Setup, Sync &amp; Installation"
-          aria-label="Setup öffnen"
-        >⚙</button>
+        <div class="menu-wrap">
+          <button
+            type="button"
+            id="menuBtn"
+            class="btn-circle btn-gear"
+            title="Menü (Verlauf, Sync, Setup)"
+            aria-label="Menü öffnen"
+            aria-expanded="false"
+            aria-haspopup="menu"
+          >☰</button>
+          <div id="appMenuDropdown" class="menu-dropdown hidden" role="menu">
+            <button type="button" id="menuHistoryBtn" class="menu-item" role="menuitem">
+              <span>🕒 Verlauf</span>
+              <span id="historyCountBadge" class="pill pill-muted">0</span>
+            </button>
+            <button type="button" id="syncBtn" class="menu-item" role="menuitem">
+              <span><span class="icon-spin-target" id="syncIcon">↻</span> Synchronisieren</span>
+            </button>
+            <button type="button" id="openSettingsBtn" class="menu-item" role="menuitem">
+              <span>⚙ Setup</span>
+            </button>
+            <button type="button" id="installPwaBtn" class="menu-item hidden" role="menuitem">
+              <span>📲 App installieren</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -228,12 +247,14 @@
           <!-- Hidden legacy preview target (kept for tooltip sync) -->
           <span id="contextPreviewText" class="sr-only"></span>
 
-          <!-- Primary 1-Click Live OHLC / Hybrid CTA -->
+          <!-- Primary 1-Click Live OHLC / Hybrid CTA (mit umlaufendem Conic-Gradient während Analyse) -->
           <div class="live-analyze-box">
-            <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
-              <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-              <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD (Alle Ebenen)</span>
-            </button>
+            <div id="liveAnalyzeRing" class="analyze-ring-wrap">
+              <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
+                <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
+                <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD</span>
+              </button>
+            </div>
             <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
           </div>
 
@@ -356,28 +377,6 @@
           <p class="muted-sm">Klicke oben auf <strong>⚡ Live-Analyse</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
         </section>
       </div>
-
-      <!-- Right Column: Synced History -->
-      <aside class="sidebar-col" aria-labelledby="historyHeading">
-        <section class="card history-card">
-          <div class="card-header">
-            <div class="title-with-tip">
-              <h2 id="historyHeading">Verlauf</h2>
-              <button
-                type="button"
-                class="info-tip has-tooltip"
-                aria-label="Info zum Verlauf"
-                data-tooltip="Cloud-Synchronisation via Cloudflare KV zwischen MacBook & Smartphone."
-              >ⓘ</button>
-            </div>
-            <span id="historyCountBadge" class="pill pill-muted">0</span>
-          </div>
-
-          <div id="historyList" class="history-list">
-            <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
-          </div>
-        </section>
-      </aside>
     </main>
   </div>
 
@@ -439,15 +438,6 @@
           </label>
         </div>
 
-        <div class="setup-extra-actions">
-          <button type="button" id="syncBtn" class="btn btn-ghost btn-sm" title="Verlauf jetzt aus Cloudflare KV synchronisieren">
-            <span class="icon-spin-target" id="syncIcon">↻</span> Verlauf synchronisieren
-          </button>
-          <button type="button" id="installPwaBtn" class="btn btn-ghost btn-sm hidden" title="Als App installieren">
-            📲 Als App installieren
-          </button>
-        </div>
-
         <div id="testConnectionStatus" class="status-box hidden"></div>
 
         <div class="modal-footer">
@@ -455,6 +445,29 @@
           <button type="submit" class="btn btn-primary">Speichern &amp; Sync</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Verlauf Popup Modal (über Burger-Menü) -->
+  <div id="historyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="historyHeading">
+    <div class="modal history-modal">
+      <div class="modal-header">
+        <div class="title-with-tip">
+          <h2 id="historyHeading">Verlauf</h2>
+          <button
+            type="button"
+            class="info-tip has-tooltip"
+            aria-label="Info zum Verlauf"
+            data-tooltip="Cloud-Synchronisation via Cloudflare KV zwischen MacBook &amp; Smartphone."
+          >ⓘ</button>
+        </div>
+        <button type="button" id="closeHistoryModalBtn" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="historyList" class="history-list">
+          <div class="history-empty muted-sm">Noch keine synchronisierten Analysen.</div>
+        </div>
+      </div>
     </div>
   </div>
 

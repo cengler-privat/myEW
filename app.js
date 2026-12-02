@@ -84,6 +84,9 @@ const el = {
   headerLiveTicker: document.getElementById("headerLiveTicker"),
   headerLivePrice: document.getElementById("headerLivePrice"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
+  menuBtn: document.getElementById("menuBtn"),
+  appMenuDropdown: document.getElementById("appMenuDropdown"),
+  menuHistoryBtn: document.getElementById("menuHistoryBtn"),
   installPwaBtn: document.getElementById("installPwaBtn"),
   syncBtn: document.getElementById("syncBtn"),
   syncIcon: document.getElementById("syncIcon"),
@@ -124,6 +127,7 @@ const el = {
   optionalIntakeDrawer: document.getElementById("optionalIntakeDrawer"),
   aiDepthGroup: document.getElementById("aiDepthGroup"),
   liveModeGroup: document.getElementById("liveModeGroup"),
+  liveAnalyzeRing: document.getElementById("liveAnalyzeRing"),
   liveAnalyzeBtn: document.getElementById("liveAnalyzeBtn"),
   liveAnalyzeSpinner: document.getElementById("liveAnalyzeSpinner"),
   liveAnalyzeLabel: document.getElementById("liveAnalyzeLabel"),
@@ -142,6 +146,8 @@ const el = {
   countsContainer: document.getElementById("countsContainer"),
   resultContextUpdate: document.getElementById("resultContextUpdate"),
 
+  historyModal: document.getElementById("historyModal"),
+  closeHistoryModalBtn: document.getElementById("closeHistoryModalBtn"),
   historyCountBadge: document.getElementById("historyCountBadge"),
   historyList: document.getElementById("historyList"),
 
@@ -641,8 +647,9 @@ function updateAnalyzeButtonState() {
   });
 
   const depthPrefix = state.aiDepth === "deep" ? "🧠 Tief" : "⚡";
-  // 1-Klick Live-Analyse (funktioniert mit 0 Bildern oder hybrid mit Croc-3.0-Bildern)
-  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
+  // 1-Klick Live-Analyse (mit Conic-Gradient-Ring während Laufzeit)
+  el.liveAnalyzeRing.classList.toggle("is-running", state.isAnalyzing);
+  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing;
   el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
   if (state.isAnalyzing) {
     const elapsed = state.analyzeStartedAt
@@ -650,16 +657,14 @@ function updateAnalyzeButtonState() {
       : "";
     el.liveAnalyzeLabel.textContent =
       state.aiDepth === "deep"
-        ? `Tief-Analyse (Alle Ebenen) läuft${elapsed}`
+        ? `Tief-Analyse läuft${elapsed}`
         : qLen > 0
-        ? `Hybrid-Analyse (Alle Ebenen + Chart)${elapsed}`
-        : `Analysiere alle Ebenen (1m–1d)${elapsed}`;
-  } else if (remainingMs > 0) {
-    el.liveAnalyzeLabel.textContent = `⏳ Nächste Live-Analyse in ${formatCountdown(remainingMs)}`;
+        ? `Hybrid-Analyse läuft${elapsed}`
+        : `Live-Analyse läuft${elapsed}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse (Alle Ebenen + ${qLen} Chart)`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse + ${qLen} Chart`;
   } else {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse XAGUSD (Alle Ebenen)`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse XAGUSD`;
   }
 
   // Die 2 Screenshot-Buttons im Drawer aktivieren/deaktivieren
@@ -1467,7 +1472,42 @@ function renderHistory() {
 // Settings Modal
 // ---------------------------------------------------------------------------
 
+function closeAppMenu() {
+  el.appMenuDropdown.classList.add("hidden");
+  el.menuBtn.setAttribute("aria-expanded", "false");
+}
+
+function toggleAppMenu() {
+  const isOpen = !el.appMenuDropdown.classList.contains("hidden");
+  el.appMenuDropdown.classList.toggle("hidden", isOpen);
+  el.menuBtn.setAttribute("aria-expanded", String(!isOpen));
+}
+
+function openHistoryModal() {
+  closeAppMenu();
+  renderHistory();
+  el.historyModal.classList.remove("hidden");
+}
+
+function closeHistoryModal() {
+  el.historyModal.classList.add("hidden");
+}
+
+function bindBackdropClose(backdropEl, closeFn) {
+  let startedOnBackdrop = false;
+  backdropEl.addEventListener("pointerdown", (e) => {
+    startedOnBackdrop = e.target === backdropEl;
+  });
+  backdropEl.addEventListener("click", (e) => {
+    if (startedOnBackdrop && e.target === backdropEl) {
+      closeFn();
+    }
+    startedOnBackdrop = false;
+  });
+}
+
 function openChatModal() {
+  closeAppMenu();
   el.chatModal.classList.remove("hidden");
   updateChatContextUI();
   renderChatMessages();
@@ -1683,9 +1723,29 @@ function wireEventListeners() {
   });
 
   el.liveAnalyzeBtn.addEventListener("click", runLiveAnalysis);
-  el.syncBtn.addEventListener("click", () => syncHistory());
+  el.syncBtn.addEventListener("click", () => {
+    closeAppMenu();
+    syncHistory();
+  });
 
-  // History List (delegated)
+  // Burger Menu
+  el.menuBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleAppMenu();
+  });
+  document.addEventListener("click", (e) => {
+    if (
+      !el.appMenuDropdown.classList.contains("hidden") &&
+      !e.target.closest(".menu-wrap")
+    ) {
+      closeAppMenu();
+    }
+  });
+  el.menuHistoryBtn.addEventListener("click", openHistoryModal);
+  el.closeHistoryModalBtn.addEventListener("click", closeHistoryModal);
+  bindBackdropClose(el.historyModal, closeHistoryModal);
+
+  // History List (delegated – schließt Popup nach Auswahl)
   el.historyList.addEventListener("click", (e) => {
     const delBtn = e.target.closest("[data-delete-id]");
     if (delBtn) {
@@ -1696,6 +1756,7 @@ function wireEventListeners() {
     const row = e.target.closest("[data-entry-id]");
     if (row) {
       selectEntry(row.getAttribute("data-entry-id"));
+      closeHistoryModal();
     }
   });
 
@@ -1705,6 +1766,7 @@ function wireEventListeners() {
       if (row) {
         e.preventDefault();
         selectEntry(row.getAttribute("data-entry-id"));
+        closeHistoryModal();
       }
     }
   });
@@ -1713,29 +1775,28 @@ function wireEventListeners() {
   el.lightboxZoomInBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom + 25));
   el.lightboxZoomOutBtn.addEventListener("click", () => applyLightboxZoom(state.lightboxZoom - 25));
   el.lightboxZoomResetBtn.addEventListener("click", () => applyLightboxZoom(100));
-  el.lightboxModal.addEventListener("click", (e) => {
-    if (e.target === el.lightboxModal) closeLightbox();
-  });
+  bindBackdropClose(el.lightboxModal, closeLightbox);
 
   // KI-Chat Popup Modal
   el.openChatModalBtn.addEventListener("click", openChatModal);
   el.closeChatModalBtn.addEventListener("click", closeChatModal);
-  el.chatModal.addEventListener("click", (e) => {
-    if (e.target === el.chatModal) closeChatModal();
-  });
+  bindBackdropClose(el.chatModal, closeChatModal);
 
   // Settings Modal
-  el.openSettingsBtn.addEventListener("click", openSettingsModal);
+  el.openSettingsBtn.addEventListener("click", () => {
+    closeAppMenu();
+    openSettingsModal();
+  });
   el.bannerSetupBtn.addEventListener("click", openSettingsModal);
   el.closeSettingsBtn.addEventListener("click", closeSettingsModal);
-  el.settingsModal.addEventListener("click", (e) => {
-    if (e.target === el.settingsModal) closeSettingsModal();
-  });
+  bindBackdropClose(el.settingsModal, closeSettingsModal);
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      closeAppMenu();
       if (!el.settingsModal.classList.contains("hidden")) closeSettingsModal();
       if (!el.lightboxModal.classList.contains("hidden")) closeLightbox();
       if (!el.chatModal.classList.contains("hidden")) closeChatModal();
+      if (!el.historyModal.classList.contains("hidden")) closeHistoryModal();
     }
   });
 
@@ -1788,6 +1849,7 @@ function wireEventListeners() {
   });
 
   el.installPwaBtn.addEventListener("click", async () => {
+    closeAppMenu();
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
     await state.deferredInstallPrompt.userChoice;
