@@ -2364,8 +2364,9 @@ function updateEwChartOverlays() {
       count.bias === "bullish" ? "#38bdf8" : count.bias === "bearish" ? "#fb7185" : "#e2e8f0";
 
     if (sortedPoints.length > 0) {
+      const markerPoints = sortedPoints.filter((pt) => !/^\(?0\)?$/.test(pt.label.trim()));
       state.ewCandleSeries.setMarkers(
-        sortedPoints.map((pt) => ({
+        markerPoints.map((pt) => ({
           time: pt.time,
           position: pt.type === "high" ? "aboveBar" : "belowBar",
           color: waveColor,
