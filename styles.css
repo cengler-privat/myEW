@@ -3285,31 +3285,52 @@ kbd {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 0.7rem;
-  font-variant-numeric: tabular-nums;
 }
 
-.mt5-refresh-btn {
+.mt5-ring-btn {
+  display: inline-flex;
+  padding: 1.5px;
+  border: none;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 0deg,
+    var(--accent) var(--tick-angle),
+    rgba(51, 69, 99, 0.5) 0deg
+  );
+  animation: live-ring-sweep 15s linear infinite;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.mt5-ring-btn:hover {
+  filter: brightness(1.18);
+}
+
+.mt5-ring-btn:active {
+  transform: scale(0.97);
+}
+
+.mt5-ring-btn.paused {
+  animation: none;
+  background: rgba(51, 69, 99, 0.5);
+}
+
+.mt5-ring-inner {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 7px;
+  padding: 2px 9px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(15, 23, 42, 0.45);
+  background: #0b1220;
   color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: 0.7rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  white-space: nowrap;
 }
 
-.mt5-refresh-btn:hover {
-  border-color: rgba(56, 189, 248, 0.45);
+.mt5-ring-btn:hover .mt5-ring-inner {
   color: var(--text);
-  background: rgba(56, 189, 248, 0.12);
 }
 
 /* -------------------------------------------------------------------------

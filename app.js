@@ -105,8 +105,7 @@ const state = {
   isSyncing: false,
   nextLiveAvailableAt: 0,
   liveCooldownTimerId: null,
-  mt5NextRefreshAt: 0,
-  mt5CountdownTimerId: null,
+  mt5CycleStartedAt: 0,
   mt5FollowupTimerIds: [],
   mt5Refreshing: false,
   deferredInstallPrompt: null,
@@ -1184,17 +1183,20 @@ function renderMarketInfoBlock() {
 const MT5_ACTIVE_REFRESH_MS = 15_000;
 const MT5_FOLLOWUP_MS = 5_500;
 
-function getMt5CountdownLabel() {
-  if (state.mt5Refreshing) return "…";
-  if (!state.mt5NextRefreshAt) return "15s";
-  const remSec = Math.max(0, Math.ceil((state.mt5NextRefreshAt - Date.now()) / 1000));
-  return `${remSec}s`;
+function getMt5RingDelayStyle() {
+  if (!state.mt5CycleStartedAt) return "";
+  const elapsedSec = Math.max(0, ((Date.now() - state.mt5CycleStartedAt) % MT5_ACTIVE_REFRESH_MS) / 1000);
+  return `animation-delay: -${elapsedSec.toFixed(2)}s;`;
 }
 
-function updateMt5CountdownBadge() {
-  const span = document.getElementById("mt5CountdownText");
-  if (!span) return;
-  span.textContent = getMt5CountdownLabel();
+function restartMt5RingAnimation() {
+  const btn = el.mt5HeaderSummary?.querySelector(".mt5-ring-btn");
+  if (!btn) return;
+  btn.classList.remove("paused");
+  btn.style.animation = "none";
+  void btn.offsetWidth;
+  btn.style.animation = "";
+  btn.style.animationDelay = "0s";
 }
 
 function clearMt5FollowupTimers() {
@@ -1210,8 +1212,8 @@ async function syncMt5State(requestFresh = false) {
     if (requestFresh) {
       clearMt5FollowupTimers();
       state.mt5Refreshing = true;
-      state.mt5NextRefreshAt = Date.now() + MT5_ACTIVE_REFRESH_MS;
-      updateMt5CountdownBadge();
+      state.mt5CycleStartedAt = Date.now();
+      restartMt5RingAnimation();
     }
     const path = requestFresh ? "/mt-state?refresh=1" : "/mt-state";
     const data = await apiFetch(path, { method: "GET" });
@@ -1224,7 +1226,6 @@ async function syncMt5State(requestFresh = false) {
     if (requestFresh) {
       const t1 = setTimeout(() => {
         state.mt5Refreshing = false;
-        updateMt5CountdownBadge();
         if (!document.hidden && isConfigured() && state.mt5Enabled) {
           syncMt5State(false);
         }
@@ -1233,7 +1234,6 @@ async function syncMt5State(requestFresh = false) {
     }
   } catch {
     state.mt5Refreshing = false;
-    updateMt5CountdownBadge();
     // MT5-Sync-Fehler blockiert die App nicht
   }
 }
@@ -1523,8 +1523,9 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
-        ${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}
-        <button type="button" class="mt5-refresh-btn" data-mt5-refresh="1" title="Aktuelle MT5-Daten sofort anfordern (Auto-Update alle 15 s bei aktivem Tab)" aria-label="MT5 aktualisieren">↻ <span id="mt5CountdownText">${escapeHtml(getMt5CountdownLabel())}</span></button>
+        <button type="button" class="mt5-ring-btn${document.hidden ? " paused" : ""}" data-mt5-refresh="1" style="${getMt5RingDelayStyle()}" title="Klicken für sofortiges MT5-Update (Auto-Update alle 15 s)" aria-label="MT5 aktualisieren">
+          <span class="mt5-ring-inner">${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}</span>
+        </button>
       </span>
     </div>
     ${silverRowHtml}
@@ -1662,10 +1663,6 @@ function startMt5Polling() {
     clearInterval(state.mt5TimerId);
     state.mt5TimerId = null;
   }
-  if (state.mt5CountdownTimerId) {
-    clearInterval(state.mt5CountdownTimerId);
-    state.mt5CountdownTimerId = null;
-  }
   clearMt5FollowupTimers();
   state.mt5Refreshing = false;
   if (!isConfigured() || !state.mt5Enabled) return;
@@ -1677,11 +1674,6 @@ function startMt5Polling() {
       syncMt5State(true);
     }
   }, MT5_ACTIVE_REFRESH_MS);
-  state.mt5CountdownTimerId = setInterval(() => {
-    if (!document.hidden && isConfigured() && state.mt5Enabled) {
-      updateMt5CountdownBadge();
-    }
-  }, 1_000);
 }
 
 async function syncFavorites() {
