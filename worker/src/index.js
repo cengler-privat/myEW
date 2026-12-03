@@ -2447,28 +2447,173 @@ async function fetchFfWeekJson(url) {
       url,
       {
         method: "GET",
-        headers: { Accept: "application/json", "User-Agent": "EWFiboPilot/2.0" },
+        headers: {
+          Accept: "application/json,text/plain,*/*",
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+        cf: { cacheTtl: 1800, cacheEverything: true },
       },
       8_000
     );
-    if (!res.ok) return null;
+    if (!res.ok) return { ok: false, status: res.status, items: null };
     const data = await res.json();
-    return Array.isArray(data) ? data : null;
-  } catch {
-    return null;
+    return { ok: Array.isArray(data), status: res.status, items: Array.isArray(data) ? data : null };
+  } catch (err) {
+    return { ok: false, status: err.message || "ERR", items: null };
+  }
+}
+
+function parseFfXmlEvents(xmlText) {
+  const out = [];
+  const blocks = String(xmlText || "").match(/<event>[\s\S]*?<\/event>/gi) || [];
+  const tag = (b, name) => {
+    const m = b.match(new RegExp(`<${name}>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${name}>`, "i"));
+    return m ? m[1].trim() : "";
+  };
+  for (const b of blocks) {
+    const country = tag(b, "country");
+    const impact = tag(b, "impact");
+    const title = tag(b, "title");
+    const dateRaw = tag(b, "date"); // MM-DD-YYYY
+    const timeRaw = tag(b, "time"); // z. B. 1:30pm (UTC/GMT im XML)
+    const forecast = tag(b, "forecast");
+    const previous = tag(b, "previous");
+    const url = tag(b, "url");
+
+    let isoDate = "";
+    const dm = dateRaw.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (dm) {
+      let hh = 12;
+      let mm = 0;
+      const tm = timeRaw.match(/^(\d{1,2}):(\d{2})(am|pm)$/i);
+      if (tm) {
+        hh = Number(tm[1]) % 12;
+        if (tm[3].toLowerCase() === "pm") hh += 12;
+        mm = Number(tm[2]);
+      }
+      isoDate = `${dm[3]}-${dm[1]}-${dm[2]}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00Z`;
+    }
+    out.push({ title, country, impact, date: isoDate, forecast, previous, url });
+  }
+  return out;
+}
+
+async function fetchFfWeekXml(url) {
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/xml,text/xml,*/*",
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+        cf: { cacheTtl: 1800, cacheEverything: true },
+      },
+      8_000
+    );
+    if (!res.ok) return { ok: false, status: res.status, items: null };
+    const xml = await res.text();
+    const items = parseFfXmlEvents(xml);
+    return { ok: items.length > 0, status: res.status, items };
+  } catch (err) {
+    return { ok: false, status: err.message || "ERR", items: null };
+  }
+}
+
+function getThisAndNextWeekRangeUtc(nowMs) {
+  const d = new Date(nowMs);
+  const utcDay = d.getUTCDay(); // 0=So..6=Sa
+  const diffToMonday = utcDay === 0 ? -6 : 1 - utcDay;
+  const mondayThis = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMonday, 0, 0, 0));
+  const mondayNext = new Date(mondayThis.getTime() + 7 * 86_400_000);
+  const sundayNext = new Date(mondayThis.getTime() + 14 * 86_400_000 - 1000);
+  return {
+    fromIso: mondayThis.toISOString(),
+    toIso: sundayNext.toISOString(),
+    nextWeekStartMs: mondayNext.getTime(),
+  };
+}
+
+function formatTvEventVal(val, unit, scale) {
+  if (val === null || val === undefined || val === "") return "";
+  const num = Number(val);
+  const s = Number.isFinite(num) ? String(num) : String(val);
+  const u = String(unit || "").trim();
+  const sc = String(scale || "").trim();
+  return `${s}${sc}${u}`;
+}
+
+async function fetchTradingViewUsdHighEvents(nowMs) {
+  const { fromIso, toIso, nextWeekStartMs } = getThisAndNextWeekRangeUtc(nowMs);
+  const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(
+    fromIso
+  )}&to=${encodeURIComponent(toIso)}&countries=US`;
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Origin: "https://www.tradingview.com",
+          Referer: "https://www.tradingview.com/",
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+      },
+      9_000
+    );
+    if (!res.ok) return { ok: false, status: res.status, events: [] };
+    const data = await res.json();
+    const list = Array.isArray(data?.result) ? data.result : [];
+    const events = list
+      .filter((ev) => Number(ev?.importance) === 1 && String(ev?.country || "").toUpperCase() === "US")
+      .map((ev) => {
+        const iso = String(ev.date || "").trim();
+        const ms = Date.parse(iso) || 0;
+        return {
+          title: String(ev.title || "").trim(),
+          country: "USD",
+          impact: "High",
+          date: iso,
+          actual: formatTvEventVal(ev.actual, ev.unit, ev.scale),
+          forecast: formatTvEventVal(ev.forecast, ev.unit, ev.scale),
+          previous: formatTvEventVal(ev.previous, ev.unit, ev.scale),
+          week: ms >= nextWeekStartMs ? "next" : "this",
+          url: buildForexFactoryDayUrl(iso),
+        };
+      })
+      .sort((a, b) => (Date.parse(a.date) || 0) - (Date.parse(b.date) || 0));
+    return { ok: true, status: res.status, events };
+  } catch (err) {
+    return { ok: false, status: err.message || "ERR", events: [] };
   }
 }
 
 async function handleGetMarketInfo(request, env) {
   const now = Date.now();
-  if (memoryFfCalendarCache.data && now - memoryFfCalendarCache.fetchedAt < FF_CALENDAR_TTL_MS) {
+  if (
+    memoryFfCalendarCache.data &&
+    Array.isArray(memoryFfCalendarCache.data.events) &&
+    memoryFfCalendarCache.data.events.length > 0 &&
+    now - memoryFfCalendarCache.fetchedAt < FF_CALENDAR_TTL_MS
+  ) {
     return jsonResponse(memoryFfCalendarCache.data, 200, request, env);
   }
 
   if (env?.EW_HISTORY) {
     try {
       const stored = await env.EW_HISTORY.get(FF_CALENDAR_CACHE_KEY, "json");
-      if (stored && stored.fetchedAtMs && now - stored.fetchedAtMs < FF_CALENDAR_TTL_MS) {
+      if (
+        stored &&
+        Array.isArray(stored.events) &&
+        stored.events.length > 0 &&
+        stored.fetchedAtMs &&
+        now - stored.fetchedAtMs < FF_CALENDAR_TTL_MS
+      ) {
         memoryFfCalendarCache = { fetchedAt: stored.fetchedAtMs, data: stored };
         return jsonResponse(stored, 200, request, env);
       }
@@ -2477,39 +2622,51 @@ async function handleGetMarketInfo(request, env) {
     }
   }
 
-  const [thisWeekRaw, nextWeekRaw] = await Promise.all([
-    fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_thisweek.json"),
-    fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_nextweek.json"),
-  ]);
+  // Primär: TradingView Economic Calendar (aktuelle + nächste Woche, kein Cloudflare-429)
+  const tvRes = await fetchTradingViewUsdHighEvents(now);
+  let events = tvRes.ok ? tvRes.events : [];
+  let source = "TradingView / ForexFactory";
+  let nextWeekFeedAvailable = tvRes.ok;
 
-  const mapWeek = (arr, weekTag) =>
-    (Array.isArray(arr) ? arr : [])
-      .filter(
-        (ev) =>
-          String(ev?.country || "").toUpperCase() === "USD" &&
-          String(ev?.impact || "").toLowerCase() === "high"
-      )
-      .map((ev) => ({
-        title: String(ev.title || "").trim(),
-        country: "USD",
-        impact: "High",
-        date: String(ev.date || "").trim(),
-        forecast: String(ev.forecast || "").trim(),
-        previous: String(ev.previous || "").trim(),
-        week: weekTag,
-        url: buildForexFactoryDayUrl(ev.date),
-      }));
-
-  const events = [...mapWeek(thisWeekRaw, "this"), ...mapWeek(nextWeekRaw, "next")].sort(
-    (a, b) => (Date.parse(a.date) || 0) - (Date.parse(b.date) || 0)
-  );
+  // Fallback: Faireconomy / ForexFactory JSON/XML
+  if (events.length === 0) {
+    let thisRes = await fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_thisweek.json");
+    if (!thisRes.ok) {
+      const xmlRes = await fetchFfWeekXml("https://nfs.faireconomy.media/ff_calendar_thisweek.xml");
+      if (xmlRes.ok) thisRes = xmlRes;
+    }
+    const nextRes = await fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_nextweek.json");
+    const mapWeek = (arr, weekTag) =>
+      (Array.isArray(arr) ? arr : [])
+        .filter(
+          (ev) =>
+            String(ev?.country || "").toUpperCase() === "USD" &&
+            String(ev?.impact || "").toLowerCase() === "high"
+        )
+        .map((ev) => ({
+          title: String(ev.title || "").trim(),
+          country: "USD",
+          impact: "High",
+          date: String(ev.date || "").trim(),
+          actual: "",
+          forecast: String(ev.forecast || "").trim(),
+          previous: String(ev.previous || "").trim(),
+          week: weekTag,
+          url: ev.url && String(ev.url).startsWith("http") ? ev.url : buildForexFactoryDayUrl(ev.date),
+        }));
+    events = [...mapWeek(thisRes.items, "this"), ...mapWeek(nextRes.items, "next")].sort(
+      (a, b) => (Date.parse(a.date) || 0) - (Date.parse(b.date) || 0)
+    );
+    source = "ForexFactory";
+    nextWeekFeedAvailable = Boolean(nextRes.ok);
+  }
 
   const payload = {
     ok: true,
-    source: "ForexFactory",
+    source,
     fetchedAt: new Date(now).toISOString(),
     fetchedAtMs: now,
-    nextWeekFeedAvailable: Array.isArray(nextWeekRaw),
+    nextWeekFeedAvailable,
     links: {
       thisWeek: "https://www.forexfactory.com/calendar?week=this",
       nextWeek: "https://www.forexfactory.com/calendar?week=next",
@@ -2517,9 +2674,11 @@ async function handleGetMarketInfo(request, env) {
     events,
   };
 
-  memoryFfCalendarCache = { fetchedAt: now, data: payload };
-  if (env?.EW_HISTORY && events.length > 0) {
-    await env.EW_HISTORY.put(FF_CALENDAR_CACHE_KEY, JSON.stringify(payload)).catch(() => {});
+  if (events.length > 0) {
+    memoryFfCalendarCache = { fetchedAt: now, data: payload };
+    if (env?.EW_HISTORY) {
+      await env.EW_HISTORY.put(FF_CALENDAR_CACHE_KEY, JSON.stringify(payload)).catch(() => {});
+    }
   }
 
   return jsonResponse(payload, 200, request, env);
