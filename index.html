@@ -399,6 +399,30 @@
             </div>
           </div>
         </section>
+
+        <!-- 3. Info-Block (ForexFactory USD High-Impact Termine & weitere Quellen, einklappbar & verschiebbar) -->
+        <section id="infoSection" class="card info-card block-card layout-block" data-block-id="info" aria-label="Makro & Info">
+          <button
+            type="button"
+            id="toggleInfoBtn"
+            class="block-corner-toggle"
+            aria-expanded="false"
+            aria-label="Info-Block ein- oder ausklappen"
+            title="Info-Block ein-/ausklappen"
+          ><span class="section-chevron" aria-hidden="true">▾</span></button>
+          <button
+            type="button"
+            class="block-drag-handle block-corner-drag"
+            data-drag-block="info"
+            title="Block ziehen zum Verschieben"
+            aria-label="Info-Block verschieben"
+          >⠿</button>
+
+          <div id="infoHeaderSummary" class="info-header-summary">
+            <span class="muted-sm">Lade ForexFactory USD High-Impact Termine…</span>
+          </div>
+          <div id="infoBody" class="card-collapsible-body info-body hidden"></div>
+        </section>
       </div>
 
       <!-- Zuklappbares Debug-Log (nur sichtbar wenn in Einstellungen aktiv) -->

@@ -15,6 +15,7 @@
 const HISTORY_KEY = "history:items";
 const FAVORITES_KEY = "settings:favorites_v1";
 const MT_STATE_KEY = "mt:state_v1";
+const FF_CALENDAR_CACHE_KEY = "meta:ff_calendar_v1";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
 const MODEL_HEALTH_KEY = "meta:gemini_model_health_v1";
 const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v3";
@@ -49,6 +50,8 @@ const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adapt
 const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
+let memoryFfCalendarCache = { fetchedAt: 0, data: null };
+const FF_CALENDAR_TTL_MS = 30 * 60 * 1000; // 30 Minuten Cache für ForexFactory-Kalender
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
 const PRICE_CACHE_TTL_MS = 5_000;   // 5 Sekunden Cache für 8s-Live-Ticker im Header
 const LIVE_COOLDOWN_MS = 0;         // Keine künstliche Sperre nach Analyse
@@ -2421,6 +2424,108 @@ async function handlePostMtState(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Info-Block: ForexFactory USD High-Impact Kalender (aktuelle + nächste Woche)
+// ---------------------------------------------------------------------------
+
+const FF_MONTH_SLUGS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function buildForexFactoryDayUrl(isoDate) {
+  if (!isoDate) return "https://www.forexfactory.com/calendar";
+  const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "https://www.forexfactory.com/calendar";
+  const year = m[1];
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const mon = FF_MONTH_SLUGS[monthIdx];
+  if (!mon || !day) return "https://www.forexfactory.com/calendar";
+  return `https://www.forexfactory.com/calendar?day=${mon}${day}.${year}`;
+}
+
+async function fetchFfWeekJson(url) {
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: { Accept: "application/json", "User-Agent": "EWFiboPilot/2.0" },
+      },
+      8_000
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleGetMarketInfo(request, env) {
+  const now = Date.now();
+  if (memoryFfCalendarCache.data && now - memoryFfCalendarCache.fetchedAt < FF_CALENDAR_TTL_MS) {
+    return jsonResponse(memoryFfCalendarCache.data, 200, request, env);
+  }
+
+  if (env?.EW_HISTORY) {
+    try {
+      const stored = await env.EW_HISTORY.get(FF_CALENDAR_CACHE_KEY, "json");
+      if (stored && stored.fetchedAtMs && now - stored.fetchedAtMs < FF_CALENDAR_TTL_MS) {
+        memoryFfCalendarCache = { fetchedAt: stored.fetchedAtMs, data: stored };
+        return jsonResponse(stored, 200, request, env);
+      }
+    } catch {
+      // ignore cache read error
+    }
+  }
+
+  const [thisWeekRaw, nextWeekRaw] = await Promise.all([
+    fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_thisweek.json"),
+    fetchFfWeekJson("https://nfs.faireconomy.media/ff_calendar_nextweek.json"),
+  ]);
+
+  const mapWeek = (arr, weekTag) =>
+    (Array.isArray(arr) ? arr : [])
+      .filter(
+        (ev) =>
+          String(ev?.country || "").toUpperCase() === "USD" &&
+          String(ev?.impact || "").toLowerCase() === "high"
+      )
+      .map((ev) => ({
+        title: String(ev.title || "").trim(),
+        country: "USD",
+        impact: "High",
+        date: String(ev.date || "").trim(),
+        forecast: String(ev.forecast || "").trim(),
+        previous: String(ev.previous || "").trim(),
+        week: weekTag,
+        url: buildForexFactoryDayUrl(ev.date),
+      }));
+
+  const events = [...mapWeek(thisWeekRaw, "this"), ...mapWeek(nextWeekRaw, "next")].sort(
+    (a, b) => (Date.parse(a.date) || 0) - (Date.parse(b.date) || 0)
+  );
+
+  const payload = {
+    ok: true,
+    source: "ForexFactory",
+    fetchedAt: new Date(now).toISOString(),
+    fetchedAtMs: now,
+    nextWeekFeedAvailable: Array.isArray(nextWeekRaw),
+    links: {
+      thisWeek: "https://www.forexfactory.com/calendar?week=this",
+      nextWeek: "https://www.forexfactory.com/calendar?week=next",
+    },
+    events,
+  };
+
+  memoryFfCalendarCache = { fetchedAt: now, data: payload };
+  if (env?.EW_HISTORY && events.length > 0) {
+    await env.EW_HISTORY.put(FF_CALENDAR_CACHE_KEY, JSON.stringify(payload)).catch(() => {});
+  }
+
+  return jsonResponse(payload, 200, request, env);
+}
+
+// ---------------------------------------------------------------------------
 // Worker Entrypoint
 // ---------------------------------------------------------------------------
 
@@ -2492,6 +2597,10 @@ export default {
 
     if ((request.method === "POST" || request.method === "PUT") && pathname === "/mt-state") {
       return handlePostMtState(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/market-info") {
+      return handleGetMarketInfo(request, env);
     }
 
     if (request.method === "GET" && pathname === "/ohlc") {

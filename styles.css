@@ -3547,3 +3547,150 @@ kbd {
   color: #c084fc;
   font-size: 0.72rem;
 }
+
+/* -------------------------------------------------------------------------
+   Info-Block (ForexFactory USD High-Impact Termine & erweiterbare Quellen)
+   ------------------------------------------------------------------------- */
+.info-card {
+  padding: 12px 14px;
+}
+
+.info-header-summary {
+  padding-left: 18px;
+  padding-right: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.82rem;
+}
+
+.info-header-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.info-header-title {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.info-next-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: #fecdd3;
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.info-header-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+}
+
+.info-ext-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.info-ext-link:hover {
+  text-decoration: underline;
+}
+
+.info-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ff-event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 10px;
+  background: #0b1220;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--bear);
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+
+.ff-event-row.past {
+  opacity: 0.55;
+}
+
+.ff-event-main {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ff-event-time {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--silver);
+  white-space: nowrap;
+}
+
+.ff-impact-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bear);
+  box-shadow: 0 0 6px rgba(244, 63, 94, 0.7);
+  flex-shrink: 0;
+}
+
+.ff-event-title {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ff-event-title:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.ff-event-vals {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.ff-event-vals strong {
+  color: var(--text-primary);
+}
+
+.info-footer-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}

@@ -23,7 +23,7 @@ const DEFAULT_FAVORITES = [
   { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
   { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
 ];
-const DEFAULT_BLOCK_ORDER = ["mt5", "result", "chart"];
+const DEFAULT_BLOCK_ORDER = ["mt5", "result", "chart", "info"];
 const LIVE_MODES = {
   intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
   standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
@@ -50,6 +50,8 @@ const state = {
   intakeCollapsed: true,
   resultCollapsed: false,
   mt5Collapsed: true,
+  infoCollapsed: true,
+  marketInfo: null,
   mt5OpenSymbols: new Set(),
   mt5Sort: { key: "time", dir: "desc" }, // Default: neueste oben
   blockOrder: [...DEFAULT_BLOCK_ORDER],
@@ -151,6 +153,10 @@ const el = {
   toggleMt5Btn: document.getElementById("toggleMt5Btn"),
   mt5HeaderSummary: document.getElementById("mt5HeaderSummary"),
   mt5Body: document.getElementById("mt5Body"),
+  infoSection: document.getElementById("infoSection"),
+  toggleInfoBtn: document.getElementById("toggleInfoBtn"),
+  infoHeaderSummary: document.getElementById("infoHeaderSummary"),
+  infoBody: document.getElementById("infoBody"),
   ewLiveDistance: document.getElementById("ewLiveDistance"),
   tvWidgetWrap: document.getElementById("tvWidgetWrap"),
   ewChartContainer: document.getElementById("ewChartContainer"),
@@ -476,6 +482,9 @@ function loadSettings() {
     if (typeof parsed.mt5Collapsed === "boolean") {
       state.mt5Collapsed = parsed.mt5Collapsed;
     }
+    if (typeof parsed.infoCollapsed === "boolean") {
+      state.infoCollapsed = parsed.infoCollapsed;
+    }
     if (Array.isArray(parsed.blockOrder)) {
       const valid = parsed.blockOrder.filter((id) => DEFAULT_BLOCK_ORDER.includes(id));
       for (const id of DEFAULT_BLOCK_ORDER) {
@@ -534,6 +543,7 @@ function saveSettings() {
       intakeCollapsed: state.intakeCollapsed,
       resultCollapsed: state.resultCollapsed,
       mt5Collapsed: state.mt5Collapsed,
+      infoCollapsed: state.infoCollapsed,
       blockOrder: state.blockOrder,
       chartMode: state.chartMode,
       liveMode: state.liveMode,
@@ -687,6 +697,13 @@ function applySectionCollapseUI() {
     el.mt5Body.classList.toggle("hidden", state.mt5Collapsed);
     el.toggleMt5Btn.setAttribute("aria-expanded", String(!state.mt5Collapsed));
     el.toggleMt5Btn.title = state.mt5Collapsed ? "MT5-Details ausklappen" : "MT5-Details einklappen";
+  }
+
+  if (el.infoSection && el.infoBody && el.toggleInfoBtn) {
+    el.infoSection.classList.toggle("is-collapsed", state.infoCollapsed);
+    el.infoBody.classList.toggle("hidden", state.infoCollapsed);
+    el.toggleInfoBtn.setAttribute("aria-expanded", String(!state.infoCollapsed));
+    el.toggleInfoBtn.title = state.infoCollapsed ? "Info-Block ausklappen" : "Info-Block einklappen";
   }
 }
 
@@ -1007,6 +1024,114 @@ async function apiFetch(path, options = {}) {
     throw err;
   }
   return data;
+}
+
+function formatFfEventDate(isoStr) {
+  const ms = Date.parse(isoStr || "");
+  if (!Number.isFinite(ms)) return isoStr || "—";
+  try {
+    return new Intl.DateTimeFormat("de-DE", {
+      weekday: "short",
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(ms));
+  } catch {
+    return isoStr;
+  }
+}
+
+async function loadMarketInfo() {
+  if (!isConfigured() || !el.infoHeaderSummary || !el.infoBody) return;
+  try {
+    const data = await apiFetch("/market-info", { method: "GET" });
+    if (data && data.ok) {
+      state.marketInfo = data;
+      renderMarketInfoBlock();
+    }
+  } catch (err) {
+    if (el.infoHeaderSummary) {
+      el.infoHeaderSummary.innerHTML = `<span class="info-header-title">📅 Makro &amp; Info</span><span class="muted-sm">Kalender nicht erreichbar</span>`;
+    }
+  }
+}
+
+function renderMarketInfoBlock() {
+  if (!el.infoHeaderSummary || !el.infoBody) return;
+  const info = state.marketInfo;
+  if (!info) return;
+
+  const events = Array.isArray(info.events) ? info.events : [];
+  const now = Date.now();
+  const upcoming = events.filter((ev) => (Date.parse(ev.date) || 0) >= now - 15 * 60_000);
+  const nextEv = upcoming[0] || null;
+  const thisUrl = info.links?.thisWeek || "https://www.forexfactory.com/calendar?week=this";
+  const nextUrl = info.links?.nextWeek || "https://www.forexfactory.com/calendar?week=next";
+
+  const nextChipHtml = nextEv
+    ? `<a href="${escapeHtml(nextEv.url)}" target="_blank" rel="noopener noreferrer" class="info-next-event" title="Auf ForexFactory öffnen">
+         <span class="ff-impact-dot" aria-hidden="true"></span>
+         <span>USD · ${escapeHtml(formatFfEventDate(nextEv.date))} · ${escapeHtml(nextEv.title)}</span>
+       </a>`
+    : `<span class="pill pill-muted">Keine weiteren roten USD-Termine diese Woche</span>`;
+
+  el.infoHeaderSummary.innerHTML = `
+    <div class="info-header-left">
+      <span class="info-header-title">📅 Makro &amp; Info</span>
+      <span class="pill pill-bear">USD High (${events.length})</span>
+      ${nextChipHtml}
+    </div>
+    <div class="info-header-links">
+      <a href="${escapeHtml(thisUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Diese Woche ↗</a>
+      <a href="${escapeHtml(nextUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Nächste Woche ↗</a>
+    </div>
+  `;
+
+  if (events.length === 0) {
+    el.infoBody.innerHTML = `
+      <div class="muted-sm">Aktuell keine roten USD-High-Impact-Termine im Feed.</div>
+      <div class="info-footer-note">
+        <span>Quelle: ForexFactory</span>
+        <a href="${escapeHtml(nextUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Nächste Woche auf ForexFactory prüfen ↗</a>
+      </div>
+    `;
+    return;
+  }
+
+  const rowsHtml = events
+    .map((ev) => {
+      const evMs = Date.parse(ev.date) || 0;
+      const isPast = evMs > 0 && evMs < now - 15 * 60_000;
+      const fStr = ev.forecast ? `<span>Prog: <strong>${escapeHtml(ev.forecast)}</strong></span>` : "";
+      const pStr = ev.previous ? `<span>Vorh: <strong>${escapeHtml(ev.previous)}</strong></span>` : "";
+      const weekTag = ev.week === "next" ? `<span class="pill pill-accent">Nächste W.</span>` : "";
+      return `
+        <div class="ff-event-row ${isPast ? "past" : ""}">
+          <div class="ff-event-main">
+            <span class="ff-impact-dot" title="High Impact (Rot)" aria-hidden="true"></span>
+            <span class="ff-event-time">${escapeHtml(formatFfEventDate(ev.date))}</span>
+            <a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener noreferrer" class="ff-event-title">${escapeHtml(ev.title)} ↗</a>
+            ${weekTag}
+          </div>
+          <div class="ff-event-vals">
+            ${fStr}${pStr}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const nextWeekHint = !info.nextWeekFeedAvailable
+    ? `<span>Nächste Woche wird im öffentlichen Feed erst am Wochenende freigeschaltet → <a href="${escapeHtml(nextUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Direkt auf ForexFactory ansehen ↗</a></span>`
+    : `<span>Aktuelle &amp; nächste Woche aktiv (Quelle: ForexFactory)</span>`;
+
+  el.infoBody.innerHTML = `
+    ${rowsHtml}
+    <div class="info-footer-note">
+      ${nextWeekHint}
+    </div>
+  `;
 }
 
 async function syncMt5State() {
@@ -3354,6 +3479,12 @@ function wireEventListeners() {
     applySectionCollapseUI();
   });
 
+  el.toggleInfoBtn.addEventListener("click", () => {
+    state.infoCollapsed = !state.infoCollapsed;
+    saveSettings();
+    applySectionCollapseUI();
+  });
+
   // Sortierung per Klick auf Spalten-Überschriften in MT5-Tabelle
   el.mt5Body.addEventListener("click", (e) => {
     const th = e.target.closest("th[data-mt5-sort]");
@@ -4399,6 +4530,7 @@ async function init() {
   if (isConfigured()) {
     startHeaderPriceTicker();
     startMt5Polling();
+    loadMarketInfo();
     await syncHistory(targetEntryId);
     // Teilen-Modus (z. B. aus TradingView am Smartphone) -> sofort automatisch Hybrid-Analyse starten
     if (sharedImageReady && state.queue.length > 0 && !state.isAnalyzing) {
