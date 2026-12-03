@@ -23,7 +23,7 @@ const DEFAULT_FAVORITES = [
   { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
   { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
 ];
-const DEFAULT_BLOCK_ORDER = ["intake", "result", "chart"];
+const DEFAULT_BLOCK_ORDER = ["result", "chart"];
 const LIVE_MODES = {
   intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
   standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
@@ -144,7 +144,6 @@ const el = {
   tvWidgetContainer: document.getElementById("tvWidgetContainer"),
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
-  intakeSection: document.getElementById("intakeSection"),
   tvShortcutRing: document.getElementById("tvShortcutRing"),
   runMacShortcutBtn: document.getElementById("runMacShortcutBtn"),
   tvShortcutSpinner: document.getElementById("tvShortcutSpinner"),

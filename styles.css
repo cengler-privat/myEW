@@ -3098,3 +3098,102 @@ kbd {
 .layout-block.block-drop-after {
   box-shadow: 0 3px 0 0 var(--accent);
 }
+
+/* -------------------------------------------------------------------------
+   Sticky Command-Bar (Aktionen integriert) & dezente Eck-Icons in Blöcken
+   ------------------------------------------------------------------------- */
+.sticky-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 7px;
+  margin-bottom: 1px;
+  border-bottom: 1px solid rgba(35, 48, 70, 0.75);
+}
+
+.sticky-action-row .action-bar-buttons {
+  flex: 1 1 240px;
+  gap: 6px;
+}
+
+.sticky-action-btn {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+
+.sticky-stop-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.8rem;
+  border-radius: 9px;
+}
+
+.sticky-zoom-bar .status-box:not(.hidden) {
+  margin-top: 6px;
+}
+
+/* Dezente, transparente Eck-Icons (links oben: Einklappen · rechts oben: Verschieben) */
+.block-card {
+  position: relative;
+}
+
+.block-corner-toggle {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.55);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 4;
+  transition: color 0.14s ease, transform 0.14s ease;
+}
+
+.block-corner-toggle:hover {
+  color: var(--text-primary);
+}
+
+.block-corner-toggle .section-chevron {
+  font-size: 0.78rem;
+}
+
+.block-corner-toggle[aria-expanded="false"] .section-chevron {
+  transform: rotate(-90deg);
+}
+
+.block-corner-drag {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.42);
+  font-size: 0.86rem;
+  z-index: 4;
+}
+
+.block-corner-drag:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+.block-card .result-header-compact,
+.block-card .live-chart-header {
+  padding-left: 18px;
+  padding-right: 20px;
+}

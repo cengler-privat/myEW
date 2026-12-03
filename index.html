@@ -108,8 +108,73 @@
       </div>
     </header>
 
-    <!-- Global Sticky Zoom- & Szenario-Leiste (steuert EW-Chart + Analyse-Detail synchron) -->
-    <nav id="stickyZoomBar" class="sticky-zoom-bar" aria-label="Zoom-Ebene und Szenario für Chart und Analyse">
+    <!-- Global Sticky Command-Leiste (Aktionen + Zoom + Szenarien fest im Sticky-Bereich) -->
+    <nav id="stickyZoomBar" class="sticky-zoom-bar" aria-label="Analyse-Aktionen, Zoom-Ebene und Szenario">
+      <!-- Reihe 1: Analyse-Aktionen (nicht verschiebbar, fest im Sticky) -->
+      <div class="sticky-action-row">
+        <div class="action-bar-buttons">
+          <div id="tvShortcutRing" class="analyze-ring-wrap desktop-only">
+            <button
+              type="button"
+              id="runMacShortcutBtn"
+              class="btn btn-primary sticky-action-btn has-tooltip"
+              data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-3.0-Screenshots + 6× Live-OHLC (Hybrid)."
+            >
+              <span id="tvShortcutSpinner" class="spinner hidden" aria-hidden="true"></span>
+              <span id="tvShortcutLabel">🖥 Croc 3.0</span>
+            </button>
+          </div>
+          <div id="liveAnalyzeRing" class="analyze-ring-wrap">
+            <button
+              type="button"
+              id="liveAnalyzeBtn"
+              class="btn btn-secondary sticky-action-btn action-live-btn"
+              disabled
+              title="Schneller OHLC-only Check über alle 6 Timeframes (1m–1d)"
+            >
+              <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
+              <span id="liveAnalyzeLabel">⚡ OHLC</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            id="stopAnalyzeBtn"
+            class="btn btn-stop sticky-stop-btn hidden"
+            title="Laufende Analyse sofort abbrechen"
+            aria-label="Analyse abbrechen"
+          >
+            ⏹ Stop
+          </button>
+        </div>
+
+        <div class="action-bar-meta">
+          <div id="aiDepthGroup" class="tv-tf-group" role="group" aria-label="Analyse-Tiefe">
+            <button
+              type="button"
+              class="tv-tf-btn active has-tooltip"
+              data-ai-depth="fast"
+              data-tooltip="Standard-Flash (~3–5 s): ideal für schnelle Updates."
+            >⚡ Schnell</button>
+            <button
+              type="button"
+              class="tv-tf-btn has-tooltip"
+              data-ai-depth="deep"
+              data-tooltip="Starkes Reasoning-Modell (~10–20 s): tiefgehende EW-Regelprüfung."
+            >🧠 Tief</button>
+          </div>
+          <label
+            class="compact-check has-tooltip"
+            for="useContextCheckbox"
+            id="contextTooltipWrap"
+            data-tooltip="Übernimmt die letzte Analyse dieses Werts automatisch als Kontext."
+          >
+            <input type="checkbox" id="useContextCheckbox" checked />
+            <span>Kontext</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Reihe 2: Zoom-Ebene -->
       <div id="liveModeGroup" class="sticky-zoom-group" role="group" aria-label="Zoom-Ebene wählen">
         <button type="button" class="sticky-zoom-btn" data-live-mode="intraday">
           <strong>Intraday</strong>
@@ -125,6 +190,7 @@
         </button>
       </div>
 
+      <!-- Reihe 3: Szenarien -->
       <div id="ewScenarioGroup" class="sticky-scenario-group" role="group" aria-label="Szenario für Chart und Detail-Ansicht">
         <button type="button" class="sticky-scenario-btn active" data-ew-rank="1">
           <strong>Primär</strong>
@@ -139,6 +205,9 @@
           <span class="scen-prob">—</span>
         </button>
       </div>
+
+      <span id="contextPreviewText" class="sr-only"></span>
+      <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
     </nav>
     </div>
 
@@ -152,118 +221,28 @@
 
     <!-- Main Content Grid -->
     <main class="main-grid">
-      <!-- Verschiebbare Haupt-Blöcke (Default: Buttons -> Analyse -> Chart) -->
+      <!-- Verschiebbare Haupt-Blöcke (Default: Analyse -> Chart) -->
       <div id="primaryCol" class="primary-col">
-        <!-- 1. Kompakte 1-Zeilen-Aktionsleiste (Buttons) -->
-        <section id="intakeSection" class="card action-bar-card layout-block" data-block-id="intake" aria-label="Analyse-Aktionen">
-          <div class="action-bar-inner">
+        <!-- 1. Analyse-Ergebnis Block -->
+        <div id="resultBlockWrap" class="layout-block" data-block-id="result">
+          <section id="resultSection" class="card result-card block-card hidden" aria-live="polite">
             <button
               type="button"
-              class="block-drag-handle"
-              data-drag-block="intake"
+              id="toggleResultBtn"
+              class="block-corner-toggle"
+              aria-expanded="true"
+              aria-label="Analyse-Ergebnis ein- oder ausklappen"
+              title="Ein-/Ausklappen"
+            ><span class="section-chevron" aria-hidden="true">▾</span></button>
+            <button
+              type="button"
+              class="block-drag-handle block-corner-drag"
+              data-drag-block="result"
               title="Block ziehen zum Verschieben"
-              aria-label="Aktionsleiste verschieben"
+              aria-label="Analyse-Block verschieben"
             >⠿</button>
-            <div class="action-bar-buttons">
-              <div id="tvShortcutRing" class="analyze-ring-wrap desktop-only">
-                <button
-                  type="button"
-                  id="runMacShortcutBtn"
-                  class="btn btn-primary action-btn has-tooltip"
-                  data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-3.0-Screenshots + 6× Live-OHLC (Hybrid)."
-                >
-                  <span id="tvShortcutSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="tvShortcutLabel">🖥 Croc 3.0</span>
-                </button>
-              </div>
-              <div id="liveAnalyzeRing" class="analyze-ring-wrap">
-                <button
-                  type="button"
-                  id="liveAnalyzeBtn"
-                  class="btn btn-secondary action-btn action-live-btn"
-                  disabled
-                  title="Schneller OHLC-only Check über alle 6 Timeframes (1m–1d)"
-                >
-                  <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="liveAnalyzeLabel">⚡ OHLC</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                id="stopAnalyzeBtn"
-                class="btn btn-stop hidden"
-                title="Laufende Analyse sofort abbrechen"
-                aria-label="Analyse abbrechen"
-              >
-                ⏹ Stop
-              </button>
-            </div>
 
-            <div class="action-bar-meta">
-              <div id="aiDepthGroup" class="tv-tf-group" role="group" aria-label="Analyse-Tiefe">
-                <button
-                  type="button"
-                  class="tv-tf-btn active has-tooltip"
-                  data-ai-depth="fast"
-                  data-tooltip="Standard-Flash (~3–5 s): ideal für schnelle Updates."
-                >⚡ Schnell</button>
-                <button
-                  type="button"
-                  class="tv-tf-btn has-tooltip"
-                  data-ai-depth="deep"
-                  data-tooltip="Gemini Pro + aktives EW-Reasoning (~10–20 s): tiefgehende Regelprüfung mit Flash-Fallback."
-                >🧠 Tief</button>
-              </div>
-              <label
-                class="compact-check has-tooltip"
-                for="useContextCheckbox"
-                id="contextTooltipWrap"
-                data-tooltip="Übernimmt die letzte Analyse dieses Werts automatisch als Kontext."
-              >
-                <input type="checkbox" id="useContextCheckbox" checked />
-                <span>Kontext</span>
-              </label>
-            </div>
-          </div>
-
-          <span id="contextPreviewText" class="sr-only"></span>
-          <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
-
-          <!-- Zuklappbares Debug-Log (nur sichtbar wenn in Einstellungen aktiv) -->
-          <details id="debugLogPanel" class="optional-drawer debug-drawer hidden">
-            <summary class="optional-drawer-summary">
-              <span>🐞 Debug-Log</span>
-              <span class="pill pill-gold">Aktiv</span>
-            </summary>
-            <div class="optional-drawer-body">
-              <div class="debug-drawer-actions">
-                <button type="button" id="copyDebugLogBtn" class="btn btn-secondary btn-sm">Kopieren</button>
-                <button type="button" id="clearDebugLogBtn" class="btn btn-ghost btn-sm">Leeren</button>
-              </div>
-              <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
-            </div>
-          </details>
-        </section>
-
-        <!-- 2. Analyse-Ergebnis Block -->
-        <div id="resultBlockWrap" class="layout-block" data-block-id="result">
-          <section id="resultSection" class="card result-card hidden" aria-live="polite">
             <div class="result-header result-header-compact">
-              <button
-                type="button"
-                class="block-drag-handle"
-                data-drag-block="result"
-                title="Block ziehen zum Verschieben"
-                aria-label="Analyse-Block verschieben"
-              >⠿</button>
-              <button
-                type="button"
-                id="toggleResultBtn"
-                class="section-toggle-btn"
-                aria-expanded="true"
-                aria-label="Analyse-Ergebnis ein- oder ausklappen"
-                title="Ein-/Ausklappen"
-              ><span class="section-chevron" aria-hidden="true">▾</span></button>
               <div class="result-price-box" id="resultPriceBox">
                 <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
                 <strong id="resultPrice">—</strong>
@@ -297,32 +276,40 @@
           </section>
 
           <!-- Empty Result State -->
-          <section id="emptyResultState" class="card empty-state">
+          <section id="emptyResultState" class="card empty-state block-card">
+            <button
+              type="button"
+              class="block-drag-handle block-corner-drag"
+              data-drag-block="result"
+              title="Block ziehen zum Verschieben"
+              aria-label="Analyse-Block verschieben"
+            >⠿</button>
             <div class="empty-icon" aria-hidden="true">∿</div>
             <h3 id="emptyResultTitle">Bereit für deine XAGUSD-Analyse</h3>
             <p class="muted-sm">Klicke oben auf <strong>⚡ OHLC</strong> oder <strong>🖥 Croc 3.0</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
           </section>
         </div>
 
-        <!-- 3. Live-Chart Block (EW-Overlay-Chart mit Linien & TradingView-Umschalter) -->
-        <section id="liveChartSection" class="card live-chart-card layout-block" data-block-id="chart" aria-labelledby="liveChartHeading">
+        <!-- 2. Live-Chart Block (EW-Overlay-Chart mit Linien & TradingView-Umschalter) -->
+        <section id="liveChartSection" class="card live-chart-card block-card layout-block" data-block-id="chart" aria-labelledby="liveChartHeading">
+          <button
+            type="button"
+            id="toggleLiveChartBtn"
+            class="block-corner-toggle"
+            aria-expanded="true"
+            aria-label="Live-Chart ein- oder ausklappen"
+            title="Ein-/Ausklappen"
+          ><span class="section-chevron" aria-hidden="true">▾</span></button>
+          <button
+            type="button"
+            class="block-drag-handle block-corner-drag"
+            data-drag-block="chart"
+            title="Block ziehen zum Verschieben"
+            aria-label="Live-Chart verschieben"
+          >⠿</button>
+
           <div class="live-chart-header">
             <div class="live-chart-title-wrap">
-              <button
-                type="button"
-                class="block-drag-handle"
-                data-drag-block="chart"
-                title="Block ziehen zum Verschieben"
-                aria-label="Live-Chart verschieben"
-              >⠿</button>
-              <button
-                type="button"
-                id="toggleLiveChartBtn"
-                class="section-toggle-btn"
-                aria-expanded="true"
-                aria-label="Live-Chart ein- oder ausklappen"
-                title="Ein-/Ausklappen"
-              ><span class="section-chevron" aria-hidden="true">▾</span></button>
               <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
               <div id="chartModeGroup" class="tv-tf-group" role="group" aria-label="Chart-Modus">
                 <button type="button" class="tv-tf-btn active" data-chart-mode="ew">EW-Chart</button>
@@ -387,6 +374,21 @@
           </div>
         </section>
       </div>
+
+      <!-- Zuklappbares Debug-Log (nur sichtbar wenn in Einstellungen aktiv) -->
+      <details id="debugLogPanel" class="optional-drawer debug-drawer hidden">
+        <summary class="optional-drawer-summary">
+          <span>🐞 Debug-Log</span>
+          <span class="pill pill-gold">Aktiv</span>
+        </summary>
+        <div class="optional-drawer-body">
+          <div class="debug-drawer-actions">
+            <button type="button" id="copyDebugLogBtn" class="btn btn-secondary btn-sm">Kopieren</button>
+            <button type="button" id="clearDebugLogBtn" class="btn btn-ghost btn-sm">Leeren</button>
+          </div>
+          <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
+        </div>
+      </details>
     </main>
   </div>
 
