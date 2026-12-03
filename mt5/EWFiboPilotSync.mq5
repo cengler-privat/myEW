@@ -17,6 +17,7 @@ input int    InpTimeoutMs      = 8000;     // WebRequest Timeout in ms
 
 string   g_lastPayload   = "";
 datetime g_lastSentAt    = 0;
+datetime g_lastTimerTick = 0;
 bool     g_tradeDirty    = false;
 
 string GetPingUrl()
@@ -246,6 +247,7 @@ void SyncNow(bool force)
 int OnInit()
 {
    int sec = MathMax(5, InpPingSec);
+   g_lastTimerTick = TimeLocal();
    EventSetTimer(sec);
    Print("[EWFiboPilotSync] On-Demand Modus gestartet (Ping ", sec, "s, Ruhe-Sync ", InpIdleSyncSec, "s). Ziel: ", InpWorkerUrl);
    SyncNow(true);
@@ -259,7 +261,31 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   datetime now = TimeLocal();
+   bool wokeFromSleep = (g_lastTimerTick > 0 && (now - g_lastTimerTick) > 45);
+   g_lastTimerTick = now;
+   if(wokeFromSleep)
+   {
+      Print("[EWFiboPilotSync] Standby/Zeitsprung erkannt -> sofortiger Sync.");
+      SyncNow(true);
+      return;
+   }
    SyncNow(false);
+}
+
+// Watchdog für macOS/Wine Standby: falls EventSetTimer nach Ruhezustand aussetzt, weckt OnTick ihn sofort wieder auf
+void OnTick()
+{
+   int sec = MathMax(5, InpPingSec);
+   datetime now = TimeLocal();
+   if(g_lastTimerTick > 0 && (now - g_lastTimerTick) > MathMax(20, sec * 3))
+   {
+      g_lastTimerTick = now;
+      EventKillTimer();
+      EventSetTimer(sec);
+      Print("[EWFiboPilotSync] Timer nach Standby per OnTick neu gestartet -> sofortiger Sync.");
+      SyncNow(true);
+   }
 }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans,

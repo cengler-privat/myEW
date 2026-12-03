@@ -50,9 +50,14 @@ const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adapt
 const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
-let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0 };
-let memoryMtRefreshRequestedAt = 0; // reines RAM-Signal für On-Demand MT5-Sync (0 KV-Vorgänge)
-const MT_KV_WRITE_INTERVAL_MS = 60 * 60 * 1000; // KV-Write max. 1x pro Stunde (außer bei echter Trade-/SL-/TP-Änderung)
+let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0, lastKvReadAt: 0 };
+let memoryMtRefreshRequestedAt = 0; // schnelles RAM-Signal im selben Isolate
+let memoryMtActiveLeaseUntil = 0;   // KV-geteiltes App-Aktiv-Lease (über alle Cloudflare-Isolates)
+let memoryMtActiveLeaseReadAt = 0;
+const MT_ACTIVE_LEASE_KEY = "meta:mt_active_until";
+const MT_ACTIVE_LEASE_TTL_MS = 4 * 60 * 1000;      // 4 Min Lease, Erneuerung frühestens alle 3 Min (~20 Writes/h aktiv)
+const MT_KV_ACTIVE_WRITE_INTERVAL_MS = 30 * 1000;  // Wenn App aktiv: max. alle 30s KV-Persist (Isolate-sicher)
+const MT_KV_WRITE_INTERVAL_MS = 60 * 60 * 1000;    // Im Leerlauf: max. 1x pro Stunde (außer bei Trade-/SL-/TP-Änderung)
 let memoryFfCalendarCache = { fetchedAt: 0, data: null };
 const FF_CALENDAR_TTL_MS = 30 * 60 * 1000; // 30 Minuten Cache für ForexFactory-Kalender
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -2480,22 +2485,62 @@ function buildMtStructureSignature(positions, orders) {
   return `${pSig}#${oSig}`;
 }
 
-async function loadMtState(env) {
-  if (memoryMtState.data) return memoryMtState.data;
-  if (!env?.EW_HISTORY) return null;
+async function isMtAppActive(env) {
+  const now = Date.now();
+  if (memoryMtActiveLeaseUntil > now) return true;
+  if (!env?.EW_HISTORY) return false;
+  if (now - memoryMtActiveLeaseReadAt < 4_000) return false;
+  memoryMtActiveLeaseReadAt = now;
   try {
+    const raw = await env.EW_HISTORY.get(MT_ACTIVE_LEASE_KEY);
+    const until = Number(raw || 0);
+    if (Number.isFinite(until) && until > memoryMtActiveLeaseUntil) {
+      memoryMtActiveLeaseUntil = until;
+    }
+    return memoryMtActiveLeaseUntil > now;
+  } catch {
+    return false;
+  }
+}
+
+async function touchMtActiveLease(env) {
+  const now = Date.now();
+  memoryMtRefreshRequestedAt = now;
+  // KV-Lease nur erneuern, wenn Restlaufzeit < 60s (also max. 1 KV-Write alle 3 Minuten bei aktiver App)
+  if (!env?.EW_HISTORY) return;
+  if (memoryMtActiveLeaseUntil - now >= 60_000) return;
+  const nextUntil = now + MT_ACTIVE_LEASE_TTL_MS;
+  memoryMtActiveLeaseUntil = nextUntil;
+  memoryMtActiveLeaseReadAt = now;
+  try {
+    await env.EW_HISTORY.put(MT_ACTIVE_LEASE_KEY, String(nextUntil), { expirationTtl: 300 });
+  } catch {
+    // ignore
+  }
+}
+
+async function loadMtState(env) {
+  const now = Date.now();
+  // Frischer RAM-Stand (< 12s) direkt ausliefern; danach kurz mit KV abgleichen (Isolate-Sicherheit)
+  if (memoryMtState.data && now - Math.max(memoryMtState.lastPushAt || 0, memoryMtState.lastKvReadAt || 0) < 12_000) {
+    return memoryMtState.data;
+  }
+  if (!env?.EW_HISTORY) return memoryMtState.data || null;
+  try {
+    memoryMtState.lastKvReadAt = now;
     const data = await env.EW_HISTORY.get(MT_STATE_KEY, "json");
     if (data && typeof data === "object") {
-      memoryMtState = {
-        data,
-        structureSig: buildMtStructureSignature(data.positions, data.orders),
-        lastKvWriteAt: Date.now(),
-      };
-      return data;
+      const memTs = memoryMtState.data?.updatedAt ? Date.parse(memoryMtState.data.updatedAt) : 0;
+      const kvTs = data.updatedAt ? Date.parse(data.updatedAt) : 0;
+      if (!memoryMtState.data || kvTs >= memTs) {
+        memoryMtState.data = data;
+        memoryMtState.structureSig = buildMtStructureSignature(data.positions, data.orders);
+      }
+      return memoryMtState.data;
     }
-    return null;
+    return memoryMtState.data || null;
   } catch {
-    return null;
+    return memoryMtState.data || null;
   }
 }
 
@@ -2514,15 +2559,19 @@ async function formatMtContextForSymbol(env, symbol) {
 }
 
 async function handleGetMtPing(request, env) {
-  const refreshNeeded = memoryMtRefreshRequestedAt > (memoryMtState.lastPushAt || 0);
-  return jsonResponse({ ok: true, refreshNeeded }, 200, request, env);
+  const now = Date.now();
+  const ramRequested = memoryMtRefreshRequestedAt > (memoryMtState.lastPushAt || 0);
+  const leaseActive = await isMtAppActive(env);
+  const pushAgeMs = now - (memoryMtState.lastPushAt || 0);
+  const refreshNeeded = ramRequested || (leaseActive && pushAgeMs >= 12_000);
+  return jsonResponse({ ok: true, refreshNeeded, leaseActive }, 200, request, env);
 }
 
 async function handleGetMtState(request, env) {
-  // App ist aktiv -> dem MT5-EA per RAM-Flag signalisieren, frische Daten zu schicken (0 KV-Writes)
+  // App ist aktiv -> RAM-Signal + KV-Lease setzen (Isolate-übergreifend, max. 1 Write / 3 Min)
   const reqUrl = new URL(request.url);
   if (reqUrl.searchParams.get("refresh") === "1" || !memoryMtState.data) {
-    memoryMtRefreshRequestedAt = Date.now();
+    await touchMtActiveLease(env);
   }
   try {
     const state = await loadMtState(env);
@@ -2640,10 +2689,12 @@ async function handlePostMtState(request, env) {
   const nextSig = buildMtStructureSignature(positions, orders);
   const now = Date.now();
   const structureChanged = nextSig !== memoryMtState.structureSig;
+  const appActive = await isMtAppActive(env);
+  const kvIntervalMs = appActive ? MT_KV_ACTIVE_WRITE_INTERVAL_MS : MT_KV_WRITE_INTERVAL_MS;
   const shouldPersistKv =
     structureChanged ||
     !memoryMtState.lastKvWriteAt ||
-    now - memoryMtState.lastKvWriteAt >= MT_KV_WRITE_INTERVAL_MS;
+    now - memoryMtState.lastKvWriteAt >= kvIntervalMs;
 
   memoryMtState.data = payload;
   memoryMtState.structureSig = nextSig;
