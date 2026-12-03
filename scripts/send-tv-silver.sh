@@ -196,6 +196,9 @@ if hist_path and os.path.isfile(hist_path):
 
 payload = {
     "symbol": symbol,
+    "analysisMode": "all",
+    "aiDepth": os.environ.get("EW_AI_DEPTH", "fast"),
+    "timeframes": ["1m", "5m", "15m", "1h", "4h", "1d"],
     "images": [
         {
             "mimeType": "image/jpeg",
@@ -224,17 +227,17 @@ with open(out_path, "w", encoding="utf-8") as f:
 PY
 
 # ---------------------------------------------------------------------------
-# 5. An Cloudflare Worker POST /analyze senden
+# 5. An Cloudflare Worker POST /analyze-live (Hybrid: 15m+1h Screenshots + 6x Live-OHLC) senden
 # ---------------------------------------------------------------------------
 HTTP_CODE="$(
   curl -sS --max-time 90 \
     -o "$RESPONSE_JSON" \
     -w "%{http_code}" \
-    -X POST "$EW_WORKER_URL/analyze" \
+    -X POST "$EW_WORKER_URL/analyze-live" \
     -H "Content-Type: application/json" \
     -H "X-App-Token: $EW_APP_TOKEN" \
     --data-binary @"$PAYLOAD_JSON"
-)" || fail "Netzwerkfehler beim Senden an $EW_WORKER_URL/analyze"
+)" || fail "Netzwerkfehler beim Senden an $EW_WORKER_URL/analyze-live"
 
 if [[ "$HTTP_CODE" -lt 200 || "$HTTP_CODE" -ge 300 ]]; then
   ERR_DETAIL="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("error",""))' "$RESPONSE_JSON" 2>/dev/null || head -c 200 "$RESPONSE_JSON")"
@@ -249,8 +252,8 @@ else
   TARGET_URL="${EW_PWA_URL}/"
 fi
 
-echo "[EW Pilot · $EW_SYMBOL] Analyse erfolgreich gespeichert (${ENTRY_ID:-OK}). Öffne PWA: $TARGET_URL"
-notify "EW & Fibo Pilot · $EW_SYMBOL" "15m + 1h ${EW_SYMBOL}-Analyse fertig! Öffne PWA…"
+echo "[EW Pilot · $EW_SYMBOL] Hybrid-Analyse erfolgreich gespeichert (${ENTRY_ID:-OK}). Öffne PWA: $TARGET_URL"
+notify "EW & Fibo Pilot · $EW_SYMBOL" "Hybrid-Analyse (${EW_SYMBOL}: 15m+1h Croc + 6x Live-OHLC) fertig!"
 
 # Bestehendes Chrome-Tab der PWA wiederverwenden (statt jedes Mal ein neues Tab zu öffnen)
 REUSED_TAB="$(osascript - "$EW_PWA_URL" "$TARGET_URL" <<'APPLESCRIPT' 2>/dev/null || true
