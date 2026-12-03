@@ -60,6 +60,9 @@ const state = {
   ewShowWaves: true,
   ewShowFibos: true,
   ewShowEma: true,
+  ewShowMt5: true,
+  mt5State: null,
+  mt5TimerId: null,
   ewChart: null,
   ewCandleSeries: null,
   ewWaveLineSeries: null,
@@ -138,6 +141,8 @@ const el = {
   ewShowWaves: document.getElementById("ewShowWaves"),
   ewShowFibos: document.getElementById("ewShowFibos"),
   ewShowEma: document.getElementById("ewShowEma"),
+  ewShowMt5: document.getElementById("ewShowMt5"),
+  mt5PositionsBar: document.getElementById("mt5PositionsBar"),
   ewLiveDistance: document.getElementById("ewLiveDistance"),
   tvWidgetWrap: document.getElementById("tvWidgetWrap"),
   ewChartContainer: document.getElementById("ewChartContainer"),
@@ -490,6 +495,9 @@ function loadSettings() {
     if (typeof parsed.ewShowEma === "boolean") {
       state.ewShowEma = parsed.ewShowEma;
     }
+    if (typeof parsed.ewShowMt5 === "boolean") {
+      state.ewShowMt5 = parsed.ewShowMt5;
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -519,6 +527,7 @@ function saveSettings() {
       ewShowWaves: state.ewShowWaves,
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
+      ewShowMt5: state.ewShowMt5,
     })
   );
 }
@@ -976,6 +985,93 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
+async function syncMt5State() {
+  if (!isConfigured()) return;
+  try {
+    const data = await apiFetch("/mt-state", { method: "GET" });
+    if (data && data.ok) {
+      state.mt5State = data;
+      renderMt5PositionsBar();
+      updateEwChartOverlays();
+    }
+  } catch {
+    // MT5-Sync-Fehler blockiert die App nicht
+  }
+}
+
+function getActiveMt5ForSymbol(symbol = state.activeSymbol) {
+  const mt = state.mt5State;
+  if (!mt || !mt.connected) return { positions: [], orders: [], updatedAt: null, currency: "" };
+  const sym = sanitizeSymbol(symbol);
+  const positions = (mt.positions || []).filter((p) => sanitizeSymbol(p.symbol) === sym);
+  const orders = (mt.orders || []).filter((o) => sanitizeSymbol(o.symbol) === sym);
+  return {
+    positions,
+    orders,
+    updatedAt: mt.updatedAt || null,
+    currency: mt.account?.currency || "",
+  };
+}
+
+function renderMt5PositionsBar() {
+  if (!el.mt5PositionsBar) return;
+  const { positions, orders, updatedAt, currency } = getActiveMt5ForSymbol();
+  if (positions.length === 0 && orders.length === 0) {
+    el.mt5PositionsBar.classList.add("hidden");
+    el.mt5PositionsBar.innerHTML = "";
+    return;
+  }
+
+  const posHtml = positions
+    .map((p) => {
+      const isBuy = p.type === "BUY";
+      const pnlVal = Number(p.profit || 0) + Number(p.swap || 0);
+      const pnlCls = pnlVal >= 0 ? "pos" : "neg";
+      const pnlStr = `${pnlVal >= 0 ? "+" : ""}${pnlVal.toFixed(2)}${currency ? ` ${currency}` : ""}`;
+      const slStr = p.sl ? ` · SL ${formatPrice(p.sl)}` : "";
+      const tpStr = p.tp ? ` · TP ${formatPrice(p.tp)}` : "";
+      return `
+        <span class="mt5-pos-chip ${isBuy ? "buy" : "sell"}">
+          <strong>MT5 ${isBuy ? "LONG" : "SHORT"}</strong>
+          <span>${Number(p.volume || 0).toFixed(2)} @ ${formatPrice(p.openPrice)}${slStr}${tpStr}</span>
+          <span class="mt5-pnl ${pnlCls}">${escapeHtml(pnlStr)}</span>
+        </span>
+      `;
+    })
+    .join("");
+
+  const ordHtml = orders
+    .map((o) => {
+      const slStr = o.sl ? ` · SL ${formatPrice(o.sl)}` : "";
+      const tpStr = o.tp ? ` · TP ${formatPrice(o.tp)}` : "";
+      return `
+        <span class="mt5-pos-chip order">
+          <strong>${escapeHtml(o.type)}</strong>
+          <span>${Number(o.volume || 0).toFixed(2)} @ ${formatPrice(o.price)}${slStr}${tpStr}</span>
+        </span>
+      `;
+    })
+    .join("");
+
+  const ageStr = updatedAt ? `MT5 Sync ${formatTimeHms(updatedAt)}` : "MT5";
+  el.mt5PositionsBar.innerHTML = `${posHtml}${ordHtml}<span class="mt5-sync-age">${escapeHtml(ageStr)}</span>`;
+  el.mt5PositionsBar.classList.remove("hidden");
+}
+
+function startMt5Polling() {
+  if (state.mt5TimerId) {
+    clearInterval(state.mt5TimerId);
+    state.mt5TimerId = null;
+  }
+  if (!isConfigured()) return;
+  syncMt5State();
+  state.mt5TimerId = setInterval(() => {
+    if (!document.hidden && isConfigured()) {
+      syncMt5State();
+    }
+  }, 15_000);
+}
+
 async function syncFavorites() {
   if (!isConfigured()) return;
   try {
@@ -1252,6 +1348,7 @@ function selectSymbol(rawSymbol, { skipHistorySelect = false } = {}) {
 
   saveSettings();
   updateSymbolUI();
+  renderMt5PositionsBar();
   renderHistory();
   renderActiveEntry();
   updateContextPreview();
@@ -2833,6 +2930,12 @@ function wireEventListeners() {
     applyEwEmaSeries();
   });
 
+  el.ewShowMt5.addEventListener("change", () => {
+    state.ewShowMt5 = el.ewShowMt5.checked;
+    saveSettings();
+    updateEwChartOverlays();
+  });
+
   el.tvSymbolSelect.addEventListener("change", () => {
     state.tvSymbol = el.tvSymbolSelect.value;
     saveSettings();
@@ -3325,6 +3428,63 @@ function updateEwChartOverlays() {
       }
     }
   }
+  // 5. MT5 Offene Positionen & Pending Orders im EW-Chart einzeichnen
+  if (state.ewShowMt5) {
+    const { positions, orders } = getActiveMt5ForSymbol();
+    for (const p of positions) {
+      const isBuy = p.type === "BUY";
+      if (Number.isFinite(Number(p.openPrice)) && Number(p.openPrice) > 0) {
+        state.ewPriceLines.push(
+          state.ewCandleSeries.createPriceLine({
+            price: Number(p.openPrice),
+            color: isBuy ? "#22c55e" : "#ef4444",
+            lineWidth: 2,
+            lineStyle: LWC.LineStyle.Solid,
+            axisLabelVisible: true,
+            title: `MT5 ${p.type} ${Number(p.volume || 0).toFixed(2)}`,
+          })
+        );
+      }
+      if (Number.isFinite(Number(p.sl)) && Number(p.sl) > 0) {
+        state.ewPriceLines.push(
+          state.ewCandleSeries.createPriceLine({
+            price: Number(p.sl),
+            color: "#fb923c",
+            lineWidth: 1,
+            lineStyle: LWC.LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: "MT5 SL",
+          })
+        );
+      }
+      if (Number.isFinite(Number(p.tp)) && Number(p.tp) > 0) {
+        state.ewPriceLines.push(
+          state.ewCandleSeries.createPriceLine({
+            price: Number(p.tp),
+            color: "#34d399",
+            lineWidth: 1,
+            lineStyle: LWC.LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: "MT5 TP",
+          })
+        );
+      }
+    }
+    for (const o of orders) {
+      if (Number.isFinite(Number(o.price)) && Number(o.price) > 0) {
+        state.ewPriceLines.push(
+          state.ewCandleSeries.createPriceLine({
+            price: Number(o.price),
+            color: "#c084fc",
+            lineWidth: 1,
+            lineStyle: LWC.LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `MT5 ${o.type}`,
+          })
+        );
+      }
+    }
+  }
 }
 
 function renderTradingViewWidget() {
@@ -3338,6 +3498,7 @@ function renderTradingViewWidget() {
   el.ewShowWaves.checked = state.ewShowWaves;
   el.ewShowFibos.checked = state.ewShowFibos;
   el.ewShowEma.checked = state.ewShowEma;
+  if (el.ewShowMt5) el.ewShowMt5.checked = state.ewShowMt5;
 
   if (state.activeSymbol === "XAGUSD") {
     el.tvSymbolSelect.value = state.tvSymbol;
@@ -3816,6 +3977,7 @@ async function init() {
 
   if (isConfigured()) {
     startHeaderPriceTicker();
+    startMt5Polling();
     await syncHistory(targetEntryId);
     // Teilen-Modus (z. B. aus TradingView am Smartphone) -> sofort automatisch Hybrid-Analyse starten
     if (sharedImageReady && state.queue.length > 0 && !state.isAnalyzing) {

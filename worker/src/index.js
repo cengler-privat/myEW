@@ -14,6 +14,7 @@
 
 const HISTORY_KEY = "history:items";
 const FAVORITES_KEY = "settings:favorites_v1";
+const MT_STATE_KEY = "mt:state_v1";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
 const MODEL_HEALTH_KEY = "meta:gemini_model_health_v1";
 const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v3";
@@ -1243,12 +1244,13 @@ async function handleChat(request, env) {
     }
   }
 
+  const mtContext = await formatMtContextForSymbol(env, symbol);
   const systemInstruction = `Du bist der zentrale KI-Trading-Co-Pilot der App „EW & Fibo Pilot“ für **${symbol}**.
 Du antwortest präzise, strukturiert und praxisnah auf **Deutsch** (kompakte Absätze, klare Bulletpoints, exakte ${symbol}-Kurse mit ${decimals} Nachkommastellen).
 Du kannst sowohl Rückfragen zur aktuellen/letzten ${symbol}-Analyse (Top-3 Elliott-Wellen-Zählungen, deterministische Fibonacci-Level, Invalidierungen, Multi-Timeframe-Konfluenz, Croc 3.0 Lochstreifen) beantworten als auch darüber hinausgehende Fragen zu ${symbol}, Elliott-Wellen-Regeln, Fibonacci-Strategien, Trade-Management, CRV/Stop-Loss-Szenarien und Makro-Einflüssen.
 Erfinde keine falschen Live-Kurse außerhalb des Kontexts; weise kurz darauf hin, wenn ein aktueller Chart-Snapshot hilfreich wäre.
 
-${contextSection}`;
+${contextSection}${mtContext}`;
 
   const rawHistory = Array.isArray(body?.history) ? body.history.slice(-14) : [];
   const contents = [];
@@ -1878,7 +1880,9 @@ async function handleAnalyzeLive(request, env) {
       body?.timeframes || DEFAULT_LIVE_TIMEFRAMES
     );
     const ohlcMs = Date.now() - tLive0;
-    const promptText = buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images);
+    const mtContext = await formatMtContextForSymbol(env, symbol);
+    const promptText =
+      buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images) + mtContext;
 
     const parts = [{ text: promptText }];
     for (const img of images) {
@@ -2241,6 +2245,179 @@ async function handlePutFavorites(request, env) {
   }
 }
 
+export function normalizeMtSymbol(raw) {
+  let sym = String(raw || "")
+    .toUpperCase()
+    .trim()
+    .replace(/\//g, "")
+    .replace(/[+#]+$/g, "")
+    .replace(/(\.M|\.PRO|\.RAW|\.ECN|\.C|\.STD|\.MICRO|_I|_SB|-ECN)$/i, "");
+  if (sym === "SILVER" || sym === "XAG") sym = "XAGUSD";
+  if (sym === "GOLD" || sym === "XAU") sym = "XAUUSD";
+  return sanitizeSymbol(sym);
+}
+
+async function loadMtState(env) {
+  if (!env?.EW_HISTORY) return null;
+  try {
+    const data = await env.EW_HISTORY.get(MT_STATE_KEY, "json");
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function formatMtContextForSymbol(env, symbol) {
+  const mt = await loadMtState(env);
+  if (!mt) return "";
+  const sym = sanitizeSymbol(symbol);
+  const pos = (mt.positions || []).filter((p) => sanitizeSymbol(p.symbol) === sym);
+  const ord = (mt.orders || []).filter((o) => sanitizeSymbol(o.symbol) === sym);
+  if (pos.length === 0 && ord.length === 0) return "";
+  return `\nAKTIVE METATRADER-5 POSITIONEN / ORDERS FÜR ${sym} (Stand: ${mt.updatedAt || "aktuell"}):\n${JSON.stringify(
+    { positions: pos, orders: ord },
+    null,
+    2
+  )}\nBerücksichtige diese echten offenen Positionen (Entry, SL, TP) kurz bei Invalidierungs- und Risiko-Hinweisen.\n`;
+}
+
+async function handleGetMtState(request, env) {
+  try {
+    const state = await loadMtState(env);
+    if (!state) {
+      return jsonResponse(
+        { ok: true, connected: false, updatedAt: null, account: null, positions: [], orders: [] },
+        200,
+        request,
+        env
+      );
+    }
+    return jsonResponse({ ok: true, connected: true, ...state }, 200, request, env);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "MT5-Status konnte nicht geladen werden." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
+async function handlePostMtState(request, env) {
+  if (!env?.EW_HISTORY) {
+    return jsonResponse(
+      { ok: false, error: "KV-Namespace EW_HISTORY ist nicht gebunden." },
+      500,
+      request,
+      env
+    );
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Ungültiger JSON-Body von MT5." }, 400, request, env);
+  }
+
+  const numOrNull = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const posPriceOrNull = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+
+  const positions = Array.isArray(body?.positions)
+    ? body.positions
+        .slice(0, 60)
+        .map((p) => {
+          const rawSymbol = String(p?.rawSymbol || p?.symbol || "").trim().slice(0, 32);
+          const symbol = normalizeMtSymbol(rawSymbol);
+          const type = String(p?.type || "BUY").toUpperCase().includes("SELL") ? "SELL" : "BUY";
+          return {
+            ticket: String(p?.ticket ?? "").slice(0, 32),
+            symbol,
+            rawSymbol: rawSymbol || symbol,
+            type,
+            volume: numOrNull(p?.volume) ?? 0,
+            openPrice: posPriceOrNull(p?.openPrice),
+            currentPrice: posPriceOrNull(p?.currentPrice),
+            sl: posPriceOrNull(p?.sl),
+            tp: posPriceOrNull(p?.tp),
+            profit: numOrNull(p?.profit) ?? 0,
+            swap: numOrNull(p?.swap) ?? 0,
+            openTime: String(p?.openTime || "").slice(0, 32),
+            comment: String(p?.comment || "").slice(0, 60),
+          };
+        })
+        .filter((p) => p.symbol && p.openPrice !== null)
+    : [];
+
+  const orders = Array.isArray(body?.orders)
+    ? body.orders
+        .slice(0, 60)
+        .map((o) => {
+          const rawSymbol = String(o?.rawSymbol || o?.symbol || "").trim().slice(0, 32);
+          const symbol = normalizeMtSymbol(rawSymbol);
+          return {
+            ticket: String(o?.ticket ?? "").slice(0, 32),
+            symbol,
+            rawSymbol: rawSymbol || symbol,
+            type: String(o?.type || "LIMIT").toUpperCase().slice(0, 20),
+            volume: numOrNull(o?.volume) ?? 0,
+            price: posPriceOrNull(o?.price),
+            sl: posPriceOrNull(o?.sl),
+            tp: posPriceOrNull(o?.tp),
+            comment: String(o?.comment || "").slice(0, 60),
+          };
+        })
+        .filter((o) => o.symbol && o.price !== null)
+    : [];
+
+  let account = null;
+  if (body?.account && typeof body.account === "object") {
+    account = {
+      currency: String(body.account.currency || "").trim().slice(0, 8),
+      balance: numOrNull(body.account.balance),
+      equity: numOrNull(body.account.equity),
+      profit: numOrNull(body.account.profit),
+      freeMargin: numOrNull(body.account.freeMargin),
+      marginLevel: numOrNull(body.account.marginLevel),
+    };
+  }
+
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    source: "mt5-ea",
+    account,
+    positions,
+    orders,
+  };
+
+  try {
+    await env.EW_HISTORY.put(MT_STATE_KEY, JSON.stringify(payload));
+    return jsonResponse(
+      {
+        ok: true,
+        updatedAt: payload.updatedAt,
+        positionsCount: positions.length,
+        ordersCount: orders.length,
+      },
+      200,
+      request,
+      env
+    );
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err.message || "MT5-Status konnte nicht gespeichert werden." },
+      500,
+      request,
+      env
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Worker Entrypoint
 // ---------------------------------------------------------------------------
@@ -2305,6 +2482,14 @@ export default {
 
     if (request.method === "PUT" && pathname === "/favorites") {
       return handlePutFavorites(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/mt-state") {
+      return handleGetMtState(request, env);
+    }
+
+    if ((request.method === "POST" || request.method === "PUT") && pathname === "/mt-state") {
+      return handlePostMtState(request, env);
     }
 
     if (request.method === "GET" && pathname === "/ohlc") {

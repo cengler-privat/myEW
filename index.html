@@ -352,9 +352,16 @@
                 <input type="checkbox" id="ewShowEma" checked />
                 <span>EMA 20/50</span>
               </label>
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowMt5" checked />
+                <span>MT5</span>
+              </label>
             </div>
             <div id="ewLiveDistance" class="ew-live-distance muted-sm">Lade XAGUSD Live-Kerzen…</div>
           </div>
+
+          <!-- Kompakte MT5-Positions-Leiste (nur sichtbar, wenn offene Positionen/Orders für das aktive Symbol existieren) -->
+          <div id="mt5PositionsBar" class="mt5-positions-bar hidden"></div>
 
           <div id="tvWidgetWrap" class="tv-widget-wrap">
             <div id="ewChartContainer" class="ew-chart-frame"></div>
