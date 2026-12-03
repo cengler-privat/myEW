@@ -45,9 +45,9 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 let memoryModelsCache = { fetchedAt: 0, rawList: [] };
 let memoryLastWorkingModel = { fast: null, deep: null };
 let memoryModelHealth = null; // { [modelName]: { blockedUntil, reason, fails, avgMs, okCount } }
-const DEAD_MODEL_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h bei HTTP 404 (deprecated)
-const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adaptiv bis 60 Min)
-const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
+const DEAD_MODEL_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h bei HTTP 404 / Location-Block
+const QUOTA_COOLDOWN_MS = 2 * 60 * 1000;           // 2 Min bei HTTP 429 (adaptiv bis 10 Min)
+const OVERLOAD_COOLDOWN_MS = 2 * 60 * 1000;        // 2 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
 let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0, lastEdgeReadAt: 0 };
@@ -540,11 +540,12 @@ async function callGeminiWithFailover(env, contents, options = {}) {
     const h = health[m];
     return !h || !h.blockedUntil || h.blockedUntil <= nowMs;
   });
-  // Falls alle blockiert sind, zumindest nicht-404-Modelle als letzten Notfall versuchen
-  const models =
-    activeModels.length > 0
-      ? activeModels
-      : allModels.filter((m) => health[m]?.lastStatus !== 404);
+  const cooledDownModels = allModels.filter((m) => {
+    const h = health[m];
+    return h && h.blockedUntil && h.blockedUntil > nowMs && h.lastStatus !== 404;
+  });
+  // Erst aktive Modelle, dann im Notfall abgekühlte Nicht-404-Modelle versuchen
+  const models = [...activeModels, ...cooledDownModels];
   const errors = [];
   const attempts = [];
   let healthDirty = false;
@@ -556,18 +557,24 @@ async function callGeminiWithFailover(env, contents, options = {}) {
       let usedThinking = Boolean(thinkingCfg);
       let res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, true, options);
 
-      // Bei HTTP 400 einmal sauber ohne thinkingConfig wiederholen
+      let errBodyCached = null;
+      // Bei HTTP 400 nur dann ohne thinkingConfig wiederholen, wenn es kein Standort-/Precondition-Block ist
       if (res.status === 400 && thinkingCfg) {
-        attempts.push({
-          model: modelName,
-          thinkingConfig: thinkingCfg,
-          status: 400,
-          durationMs: Date.now() - t0,
-          ok: false,
-          note: "Retry ohne thinkingConfig",
-        });
-        usedThinking = false;
-        res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false, options);
+        errBodyCached = await res.text().catch(() => "");
+        const isLocationBlocked = /location is not supported|FAILED_PRECONDITION/i.test(errBodyCached);
+        if (!isLocationBlocked) {
+          attempts.push({
+            model: modelName,
+            thinkingConfig: thinkingCfg,
+            status: 400,
+            durationMs: Date.now() - t0,
+            ok: false,
+            note: "Retry ohne thinkingConfig",
+          });
+          usedThinking = false;
+          errBodyCached = null;
+          res = await callGeminiSingleAttempt(modelName, env.GEMINI_API_KEY, contents, false, options);
+        }
       }
 
       if (res.ok) {
@@ -636,7 +643,7 @@ async function callGeminiWithFailover(env, contents, options = {}) {
         };
       }
 
-      const errBody = await res.text().catch(() => "");
+      const errBody = errBodyCached !== null ? errBodyCached : await res.text().catch(() => "");
       const shortErr = errBody.slice(0, 180);
       errors.push(`${modelName}: HTTP ${res.status} ${shortErr}`);
       attempts.push({
@@ -647,6 +654,13 @@ async function callGeminiWithFailover(env, contents, options = {}) {
         ok: false,
         error: shortErr,
       });
+
+      // Standort-Block (HTTP 400 FAILED_PRECONDITION) wie 404 für 24h sperren
+      if (res.status === 400 && /location is not supported|FAILED_PRECONDITION/i.test(errBody)) {
+        recordModelHealthFailure(health, modelName, 404);
+        healthDirty = true;
+        continue;
+      }
 
       // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx -> Health persistieren
       if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
