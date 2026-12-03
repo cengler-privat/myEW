@@ -4395,11 +4395,13 @@ function updateEwChartOverlays() {
     const barStep = bars.length > 1 ? Math.max(60, bars[1].time - bars[0].time) : 3600;
     const maxSnapDist = barStep * 6;
 
-    const findBestBarIndex = (wp, isLastPoint = false) => {
+    const findBestBarIndex = (wp, isLastPoint = false, minIdx = 0) => {
+      const startSearch = Math.max(0, minIdx);
+      if (startSearch >= bars.length) return -1;
       let centerIdx = -1;
       if (Number.isFinite(wp.ts) && wp.ts >= minT - maxSnapDist && wp.ts <= maxT + maxSnapDist) {
         let bestDiff = Infinity;
-        for (let i = 0; i < bars.length; i++) {
+        for (let i = startSearch; i < bars.length; i++) {
           const diff = Math.abs(bars[i].time - wp.ts);
           if (diff < bestDiff) {
             bestDiff = diff;
@@ -4408,9 +4410,9 @@ function updateEwChartOverlays() {
         }
       }
       if (centerIdx === -1) {
-        // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises
+        // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises (strikt ab minIdx)
         let bestPriceDiff = Infinity;
-        for (let i = 0; i < bars.length; i++) {
+        for (let i = startSearch; i < bars.length; i++) {
           const ref = wp.type === "high" ? bars[i].high : bars[i].low;
           const diff = Math.abs(ref - wp.price);
           if (diff < bestPriceDiff) {
@@ -4423,9 +4425,9 @@ function updateEwChartOverlays() {
       }
 
       // Lokales Extremum-Snap: im Fenster um centerIdx immer exakt die höchste (high) bzw. tiefste (low) Kerze treffen
-      const from = Math.max(0, centerIdx - 4);
+      const from = Math.max(startSearch, centerIdx - 4);
       const to = isLastPoint ? bars.length - 1 : Math.min(bars.length - 1, centerIdx + 4);
-      let extIdx = centerIdx;
+      let extIdx = Math.max(from, Math.min(to, centerIdx));
       for (let i = from; i <= to; i++) {
         if (wp.type === "high") {
           if (bars[i].high > bars[extIdx].high) extIdx = i;
@@ -4436,18 +4438,14 @@ function updateEwChartOverlays() {
       return extIdx;
     };
 
-    // Kollisionen verhindern: kein Punkt darf einen früheren Punkt auf derselben Kerze überschreiben!
-    const usedBarIndices = new Set();
+    // Strikte Chronologie beibehalten: jeder nächste Wellenpunkt muss auf einer späteren Kerze liegen (verhindert B -> A -> C)
     const sortedPoints = [];
+    let minNextIdx = 0;
     for (let wi = 0; wi < count.wavePoints.length; wi++) {
       const wp = count.wavePoints[wi];
-      let idx = findBestBarIndex(wp, wi === count.wavePoints.length - 1);
+      const idx = findBestBarIndex(wp, wi === count.wavePoints.length - 1, minNextIdx);
       if (idx === -1) continue;
-      while (usedBarIndices.has(idx) && idx + 1 < bars.length) {
-        idx++;
-      }
-      if (usedBarIndices.has(idx)) continue;
-      usedBarIndices.add(idx);
+      minNextIdx = idx + 1;
       const bar = bars[idx];
       sortedPoints.push({
         time: bar.time,
@@ -4456,8 +4454,6 @@ function updateEwChartOverlays() {
         value: wp.type === "high" ? bar.high : bar.low,
       });
     }
-
-    sortedPoints.sort((a, b) => a.time - b.time);
     const waveColor =
       count.bias === "bullish" ? "#38bdf8" : count.bias === "bearish" ? "#fb7185" : "#e2e8f0";
 

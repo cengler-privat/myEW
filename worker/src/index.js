@@ -1577,15 +1577,19 @@ export function validateElliottWaveCount(count, scaleKey = "standard") {
     return issues;
   }
 
-  // 1. Chronologie & streng alternierende low/high prüfen
+  // 1. Chronologie, streng alternierende low/high-Typen & Preisrichtung prüfen
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1];
     const cur = pts[i];
-    if (Number.isFinite(prev.ts) && Number.isFinite(cur.ts) && cur.ts <= prev.ts) {
+    if (!Number.isFinite(prev.ts) || !Number.isFinite(cur.ts) || cur.ts <= prev.ts) {
       issues.push(`${tag} Zeitstempel nicht streng chronologisch (${prev.label}@${prev.time} -> ${cur.label}@${cur.time}).`);
     }
     if (prev.type === cur.type) {
       issues.push(`${tag} Nicht alternierend: ${prev.label} (${prev.type}) gefolgt von ${cur.label} (${cur.type}).`);
+    } else if (cur.type === "high" && cur.price <= prev.price) {
+      issues.push(`${tag} Ungültige Wellenrichtung: High ${cur.label} (${cur.price}) liegt nicht über Low ${prev.label} (${prev.price}).`);
+    } else if (cur.type === "low" && cur.price >= prev.price) {
+      issues.push(`${tag} Ungültige Wellenrichtung: Low ${cur.label} (${cur.price}) liegt nicht unter High ${prev.label} (${prev.price}).`);
     }
   }
 
