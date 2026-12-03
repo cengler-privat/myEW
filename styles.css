@@ -2832,3 +2832,55 @@ kbd {
   background: rgba(56, 189, 248, 0.25);
   transform: translateY(-1px);
 }
+
+/* -------------------------------------------------------------------------
+   Einheitliche Ein-/Ausklapp-Icons links an allen Bereichen
+   ------------------------------------------------------------------------- */
+.section-toggle-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.section-toggle-btn:hover {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--text-primary);
+}
+
+.section-chevron {
+  display: inline-block;
+  font-size: 0.85rem;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+
+.section-toggle-btn[aria-expanded="false"] .section-chevron {
+  transform: rotate(-90deg);
+}
+
+.result-header-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.result-header-left .section-toggle-btn {
+  margin-top: 2px;
+}
+
+.card.is-collapsed .live-chart-header,
+.card.is-collapsed .intake-top-row,
+.card.is-collapsed .result-header {
+  margin-bottom: 0;
+}

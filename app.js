@@ -46,6 +46,8 @@ const state = {
   tvInterval: "60",
   tvHeight: 600,
   tvCollapsed: false,
+  intakeCollapsed: false,
+  resultCollapsed: false,
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
   aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
@@ -117,6 +119,7 @@ const el = {
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
 
+  liveChartSection: document.getElementById("liveChartSection"),
   liveChartHeading: document.getElementById("liveChartHeading"),
   chartModeGroup: document.getElementById("chartModeGroup"),
   tvSymbolSelect: document.getElementById("tvSymbolSelect"),
@@ -134,6 +137,9 @@ const el = {
   tvWidgetContainer: document.getElementById("tvWidgetContainer"),
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
+  intakeSection: document.getElementById("intakeSection"),
+  toggleIntakeBtn: document.getElementById("toggleIntakeBtn"),
+  intakeBody: document.getElementById("intakeBody"),
   intakeHeading: document.getElementById("intakeHeading"),
   fileInput: document.getElementById("fileInput"),
   cameraInput: document.getElementById("cameraInput"),
@@ -160,6 +166,8 @@ const el = {
   liveErrorBox: document.getElementById("liveErrorBox"),
 
   resultSection: document.getElementById("resultSection"),
+  toggleResultBtn: document.getElementById("toggleResultBtn"),
+  resultBody: document.getElementById("resultBody"),
   emptyResultState: document.getElementById("emptyResultState"),
   emptyResultTitle: document.getElementById("emptyResultTitle"),
   resultBadges: document.getElementById("resultBadges"),
@@ -450,6 +458,12 @@ function loadSettings() {
     if (typeof parsed.tvCollapsed === "boolean") {
       state.tvCollapsed = parsed.tvCollapsed;
     }
+    if (typeof parsed.intakeCollapsed === "boolean") {
+      state.intakeCollapsed = parsed.intakeCollapsed;
+    }
+    if (typeof parsed.resultCollapsed === "boolean") {
+      state.resultCollapsed = parsed.resultCollapsed;
+    }
     if (parsed.chartMode === "ew" || parsed.chartMode === "tv") {
       state.chartMode = parsed.chartMode;
     }
@@ -492,6 +506,8 @@ function saveSettings() {
       tvInterval: state.tvInterval,
       tvHeight: state.tvHeight,
       tvCollapsed: state.tvCollapsed,
+      intakeCollapsed: state.intakeCollapsed,
+      resultCollapsed: state.resultCollapsed,
       chartMode: state.chartMode,
       liveMode: state.liveMode,
       aiDepth: state.aiDepth,
@@ -528,6 +544,30 @@ function appendDebugLog(title, details) {
 
 function isConfigured() {
   return Boolean(state.workerUrl && state.appToken);
+}
+
+function applySectionCollapseUI() {
+  if (el.liveChartSection) {
+    el.liveChartSection.classList.toggle("is-collapsed", state.tvCollapsed);
+  }
+  if (el.toggleLiveChartBtn) {
+    el.toggleLiveChartBtn.setAttribute("aria-expanded", String(!state.tvCollapsed));
+    el.toggleLiveChartBtn.title = state.tvCollapsed ? "Live-Chart ausklappen" : "Live-Chart einklappen";
+  }
+
+  if (el.intakeSection && el.intakeBody && el.toggleIntakeBtn) {
+    el.intakeSection.classList.toggle("is-collapsed", state.intakeCollapsed);
+    el.intakeBody.classList.toggle("hidden", state.intakeCollapsed);
+    el.toggleIntakeBtn.setAttribute("aria-expanded", String(!state.intakeCollapsed));
+    el.toggleIntakeBtn.title = state.intakeCollapsed ? "Analyse-Bereich ausklappen" : "Analyse-Bereich einklappen";
+  }
+
+  if (el.resultSection && el.resultBody && el.toggleResultBtn) {
+    el.resultSection.classList.toggle("is-collapsed", state.resultCollapsed);
+    el.resultBody.classList.toggle("hidden", state.resultCollapsed);
+    el.toggleResultBtn.setAttribute("aria-expanded", String(!state.resultCollapsed));
+    el.toggleResultBtn.title = state.resultCollapsed ? "Analyse-Ergebnis ausklappen" : "Analyse-Ergebnis einklappen";
+  }
 }
 
 function updateConfigurationUI() {
@@ -2727,7 +2767,20 @@ function wireEventListeners() {
   el.toggleLiveChartBtn.addEventListener("click", () => {
     state.tvCollapsed = !state.tvCollapsed;
     saveSettings();
+    applySectionCollapseUI();
     renderTradingViewWidget();
+  });
+
+  el.toggleIntakeBtn.addEventListener("click", () => {
+    state.intakeCollapsed = !state.intakeCollapsed;
+    saveSettings();
+    applySectionCollapseUI();
+  });
+
+  el.toggleResultBtn.addEventListener("click", () => {
+    state.resultCollapsed = !state.resultCollapsed;
+    saveSettings();
+    applySectionCollapseUI();
   });
 
   el.tvSizeGroup.addEventListener("click", (e) => {
@@ -3218,8 +3271,11 @@ function renderTradingViewWidget() {
 
   applyTvHeight();
   el.tvWidgetWrap.classList.toggle("hidden", state.tvCollapsed);
-  el.toggleLiveChartBtn.textContent = state.tvCollapsed ? "Ausklappen" : "Einklappen";
+  if (el.liveChartSection) {
+    el.liveChartSection.classList.toggle("is-collapsed", state.tvCollapsed);
+  }
   el.toggleLiveChartBtn.setAttribute("aria-expanded", String(!state.tvCollapsed));
+  el.toggleLiveChartBtn.title = state.tvCollapsed ? "Live-Chart ausklappen" : "Live-Chart einklappen";
 
   if (state.tvCollapsed) {
     el.tvWidgetContainer.innerHTML = "";
@@ -3654,6 +3710,7 @@ async function init() {
   el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();
   updateSymbolUI();
+  applySectionCollapseUI();
   updateConfigurationUI();
   updateDebugUI();
   renderQueue();

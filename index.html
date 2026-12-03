@@ -156,6 +156,14 @@
         <section id="liveChartSection" class="card live-chart-card" aria-labelledby="liveChartHeading">
           <div class="live-chart-header">
             <div class="live-chart-title-wrap">
+              <button
+                type="button"
+                id="toggleLiveChartBtn"
+                class="section-toggle-btn"
+                aria-expanded="true"
+                aria-label="Live-Chart ein- oder ausklappen"
+                title="Ein-/Ausklappen"
+              ><span class="section-chevron" aria-hidden="true">▾</span></button>
               <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
               <div id="chartModeGroup" class="tv-tf-group" role="group" aria-label="Chart-Modus">
                 <button type="button" class="tv-tf-btn active" data-chart-mode="ew">EW-Chart</button>
@@ -180,9 +188,6 @@
                 <button type="button" class="tv-tf-btn active" data-tv-height="600" title="Standard (600px)">M</button>
                 <button type="button" class="tv-tf-btn" data-tv-height="780" title="Groß (780px)">L</button>
               </div>
-              <button type="button" id="toggleLiveChartBtn" class="btn btn-ghost btn-sm" aria-expanded="true">
-                Einklappen
-              </button>
             </div>
           </div>
 
@@ -224,9 +229,17 @@
         </section>
 
         <!-- 1-Click Live Analysis Card (Clean & Focused) -->
-        <section class="card intake-card" aria-labelledby="intakeHeading">
+        <section id="intakeSection" class="card intake-card" aria-labelledby="intakeHeading">
           <div class="intake-top-row">
             <div class="title-with-tip">
+              <button
+                type="button"
+                id="toggleIntakeBtn"
+                class="section-toggle-btn"
+                aria-expanded="true"
+                aria-label="Analyse-Bereich ein- oder ausklappen"
+                title="Ein-/Ausklappen"
+              ><span class="section-chevron" aria-hidden="true">▾</span></button>
               <h2 id="intakeHeading">XAGUSD Analyse</h2>
               <button
                 type="button"
@@ -264,6 +277,7 @@
             </div>
           </div>
 
+          <div id="intakeBody" class="card-collapsible-body">
           <!-- Hidden legacy preview target (kept for tooltip sync) -->
           <span id="contextPreviewText" class="sr-only"></span>
 
@@ -366,15 +380,26 @@
               <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
             </div>
           </details>
+          </div>
         </section>
 
         <!-- Analysis Result Card -->
         <section id="resultSection" class="card result-card hidden" aria-live="polite">
           <div class="result-header">
-            <div>
-              <div class="result-badges" id="resultBadges"></div>
-              <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
-              <p id="resultMeta" class="muted-sm"></p>
+            <div class="result-header-left">
+              <button
+                type="button"
+                id="toggleResultBtn"
+                class="section-toggle-btn"
+                aria-expanded="true"
+                aria-label="Analyse-Ergebnis ein- oder ausklappen"
+                title="Ein-/Ausklappen"
+              ><span class="section-chevron" aria-hidden="true">▾</span></button>
+              <div>
+                <div class="result-badges" id="resultBadges"></div>
+                <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
+                <p id="resultMeta" class="muted-sm"></p>
+              </div>
             </div>
             <div class="result-price-box" id="resultPriceBox">
               <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
@@ -383,6 +408,7 @@
             </div>
           </div>
 
+          <div id="resultBody" class="card-collapsible-body">
           <div class="summary-box" id="resultSummary"></div>
 
           <!-- Live OHLC Indikator-Kennzahlen (15m / 1h / 4h) -->
@@ -399,6 +425,7 @@
             <summary>Gespeicherter Übergabe-Kontext für Folgeanalysen</summary>
             <p id="resultContextUpdate" class="context-update-text"></p>
           </details>
+          </div>
         </section>
 
         <!-- Empty Result State -->
