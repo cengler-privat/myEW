@@ -49,14 +49,26 @@ EW_PWA_URL="${EW_PWA_URL:-}"
 EW_USE_CONTEXT="${EW_USE_CONTEXT:-1}"
 EW_NOTE="${EW_NOTE:-TradingView Desktop Dual-Chart (15m + 1h inkl. Croc 3.0 Lochstreifen)}"
 
-# Multi-Asset Symbol ermitteln: 1. CLI-Arg -> 2. stdin (aus Kurzbefehle.app) -> 3. Env EW_SYMBOL -> 4. XAGUSD
-RAW_SYMBOL="${1:-}"
-if [[ -z "$RAW_SYMBOL" && ! -t 0 ]]; then
-  IFS= read -r RAW_SYMBOL || true
+# Multi-Asset Symbol & AI-Tiefe ermitteln (Format: "SYMBOL" oder "SYMBOL|deep" aus PWA)
+RAW_INPUT="${1:-}"
+if [[ -z "$RAW_INPUT" && ! -t 0 ]]; then
+  IFS= read -r RAW_INPUT || true
+fi
+if [[ "$RAW_INPUT" == *"|"* ]]; then
+  RAW_SYMBOL="${RAW_INPUT%%|*}"
+  RAW_DEPTH="${RAW_INPUT#*|}"
+else
+  RAW_SYMBOL="$RAW_INPUT"
+  RAW_DEPTH=""
 fi
 RAW_SYMBOL="${RAW_SYMBOL:-${EW_SYMBOL:-XAGUSD}}"
 EW_SYMBOL="$(printf '%s' "$RAW_SYMBOL" | tr '[:lower:]' '[:upper:]' | tr -d '/' | sed 's/[^A-Z0-9._:-]//g' | cut -c1-24)"
 EW_SYMBOL="${EW_SYMBOL:-XAGUSD}"
+if [[ "$RAW_DEPTH" == "deep" || "$RAW_DEPTH" == "fast" ]]; then
+  export EW_AI_DEPTH="$RAW_DEPTH"
+else
+  export EW_AI_DEPTH="${EW_AI_DEPTH:-deep}"
+fi
 
 # Koordinaten für DELL S3423DWC (3440x1440) oberhalb des Built-in Displays
 EW_RECT_15M="${EW_RECT_15M:-725,-1325,665,1285}"

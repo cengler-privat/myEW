@@ -15,8 +15,9 @@
 const HISTORY_KEY = "history:items";
 const FAVORITES_KEY = "settings:favorites_v1";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
-const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v2";
-const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v3";
+const MODEL_HEALTH_KEY = "meta:gemini_model_health_v1";
+const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v3";
+const LAST_MODEL_KEY_DEEP = "meta:gemini_last_model_deep_v4";
 
 const DEFAULT_FAVORITES = [
   { symbol: "XAGUSD", name: "Silber", badge: "Ag", tvSymbol: "OANDA:XAGUSD" },
@@ -41,9 +42,10 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 // In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
 let memoryModelsCache = { fetchedAt: 0, rawList: [] };
 let memoryLastWorkingModel = { fast: null, deep: null };
-const deadModels = new Set();           // HTTP 404 (deprecated) -> im Isolate überspringen
-const quotaBlockedUntil = new Map();    // HTTP 429 (Quota) -> 10 Min Cooldown, kein unnötiger Retry
-const QUOTA_COOLDOWN_MS = 10 * 60_000;
+let memoryModelHealth = null; // { [modelName]: { blockedUntil, reason, fails, avgMs, okCount } }
+const DEAD_MODEL_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h bei HTTP 404 (deprecated)
+const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adaptiv bis 60 Min)
+const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -291,9 +293,11 @@ export function parseAndSortGeminiModels(rawModels, lastWorkingModel = null, tie
 
   const ordered = [...new Set(candidates.map((c) => c.name))];
 
+  // Niemals ein Flash-Lite-Modell als primäres Cache-Modell vor stärkere Modelle ziehen!
   const validLast =
     lastWorkingModel &&
     ordered.includes(lastWorkingModel) &&
+    !/lite/i.test(lastWorkingModel) &&
     (tier !== "deep" || /-pro\b/i.test(lastWorkingModel));
 
   if (validLast) {
@@ -457,19 +461,81 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
   );
 }
 
+async function loadModelHealth(env) {
+  if (memoryModelHealth) return memoryModelHealth;
+  if (env?.EW_HISTORY) {
+    try {
+      const stored = await env.EW_HISTORY.get(MODEL_HEALTH_KEY, "json");
+      if (stored && typeof stored === "object") {
+        memoryModelHealth = stored;
+        return memoryModelHealth;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  memoryModelHealth = {};
+  return memoryModelHealth;
+}
+
+async function saveModelHealth(env, health) {
+  memoryModelHealth = health;
+  if (env?.EW_HISTORY) {
+    await env.EW_HISTORY.put(MODEL_HEALTH_KEY, JSON.stringify(health)).catch(() => {});
+  }
+}
+
+function recordModelHealthFailure(health, modelName, status) {
+  const prev = health[modelName] || { fails: 0, okCount: 0 };
+  const fails = (prev.fails || 0) + 1;
+  const now = Date.now();
+  let cooldown = OVERLOAD_COOLDOWN_MS;
+  if (status === 404) {
+    cooldown = DEAD_MODEL_COOLDOWN_MS;
+  } else if (status === 429) {
+    cooldown = Math.min(60 * 60 * 1000, QUOTA_COOLDOWN_MS * Math.min(4, fails));
+  }
+  health[modelName] = {
+    ...prev,
+    fails,
+    lastStatus: status,
+    blockedUntil: now + cooldown,
+    updatedAt: now,
+  };
+}
+
+function recordModelHealthSuccess(health, modelName, durationMs) {
+  const prev = health[modelName] || { fails: 0, okCount: 0, avgMs: durationMs };
+  const okCount = (prev.okCount || 0) + 1;
+  const avgMs = prev.avgMs ? Math.round(prev.avgMs * 0.7 + durationMs * 0.3) : durationMs;
+  health[modelName] = {
+    fails: 0,
+    okCount,
+    avgMs,
+    lastStatus: 200,
+    blockedUntil: 0,
+    updatedAt: Date.now(),
+  };
+}
+
 async function callGeminiWithFailover(env, contents, options = {}) {
   const aiDepth = options.aiDepth === "deep" ? "deep" : "fast";
   const lastKey = aiDepth === "deep" ? LAST_MODEL_KEY_DEEP : LAST_MODEL_KEY_FAST;
   const allModels = await discoverGeminiModels(env, aiDepth);
+  const health = await loadModelHealth(env);
   const nowMs = Date.now();
   const activeModels = allModels.filter((m) => {
-    if (deadModels.has(m)) return false;
-    const blockedUntil = quotaBlockedUntil.get(m) || 0;
-    return blockedUntil <= nowMs;
+    const h = health[m];
+    return !h || !h.blockedUntil || h.blockedUntil <= nowMs;
   });
-  const models = activeModels.length > 0 ? activeModels : allModels.filter((m) => !deadModels.has(m));
+  // Falls alle blockiert sind, zumindest nicht-404-Modelle als letzten Notfall versuchen
+  const models =
+    activeModels.length > 0
+      ? activeModels
+      : allModels.filter((m) => health[m]?.lastStatus !== 404);
   const errors = [];
   const attempts = [];
+  let healthDirty = false;
 
   for (const modelName of models) {
     const t0 = Date.now();
@@ -514,17 +580,22 @@ async function callGeminiWithFailover(env, contents, options = {}) {
           continue;
         }
 
+        const durMs = Date.now() - t0;
         attempts.push({
           model: modelName,
           thinkingConfig: usedThinking ? thinkingCfg : null,
           status: res.status,
-          durationMs: Date.now() - t0,
+          durationMs: durMs,
           ok: true,
         });
 
-        // Letztes funktionierendes Modell pro Tier cachen
-        // Im Deep-Modus nur echte Pro-Modelle cachen, damit Pro beim nächsten Mal wieder probiert wird
-        const shouldCacheModel = aiDepth !== "deep" || /-pro\b/i.test(modelName);
+        recordModelHealthSuccess(health, modelName, durMs);
+        await saveModelHealth(env, health);
+
+        // Letztes funktionierendes Modell pro Tier cachen – niemals Flash-Lite als Primär-Cache festnageln
+        const isLiteModel = /lite/i.test(modelName);
+        const shouldCacheModel =
+          !isLiteModel && (aiDepth !== "deep" || /-pro\b/i.test(modelName));
         if (shouldCacheModel && memoryLastWorkingModel[aiDepth] !== modelName) {
           memoryLastWorkingModel[aiDepth] = modelName;
           if (env.EW_HISTORY) {
@@ -562,16 +633,10 @@ async function callGeminiWithFailover(env, contents, options = {}) {
         error: shortErr,
       });
 
-      // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx
-      if (res.status === 404) {
-        deadModels.add(modelName);
-        continue;
-      }
-      if (res.status === 429) {
-        quotaBlockedUntil.set(modelName, Date.now() + QUOTA_COOLDOWN_MS);
-        continue;
-      }
-      if ([500, 502, 503, 504].includes(res.status)) {
+      // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx -> Health persistieren
+      if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
+        recordModelHealthFailure(health, modelName, res.status);
+        healthDirty = true;
         continue;
       }
 
@@ -612,6 +677,9 @@ async function callGeminiWithFailover(env, contents, options = {}) {
     }
   }
 
+  if (healthDirty) {
+    await saveModelHealth(env, health);
+  }
   const finalErr = new Error(`Alle Gemini-Modelle fehlgeschlagen: ${errors.join(" | ")}`);
   finalErr.trace = { aiDepth, discoveredModels: models, attempts };
   throw finalErr;

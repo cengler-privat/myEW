@@ -239,10 +239,10 @@
                   type="button"
                   id="runMacShortcutBtn"
                   class="btn btn-primary action-btn has-tooltip"
-                  data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-Screenshots + 6× Live-OHLC (Hybrid)."
+                  data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-3.0-Screenshots + 6× Live-OHLC (Hybrid)."
                 >
                   <span id="tvShortcutSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="tvShortcutLabel">🖥 TV-Hybrid</span>
+                  <span id="tvShortcutLabel">🖥 Croc 3.0</span>
                 </button>
               </div>
               <div id="liveAnalyzeRing" class="analyze-ring-wrap">
@@ -254,7 +254,7 @@
                   title="Schneller OHLC-only Check über alle 6 Timeframes (1m–1d)"
                 >
                   <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="liveAnalyzeLabel">⚡ Live-Check</span>
+                  <span id="liveAnalyzeLabel">⚡ OHLC</span>
                 </button>
               </div>
               <button
@@ -316,26 +316,24 @@
 
         <!-- Analysis Result Card -->
         <section id="resultSection" class="card result-card hidden" aria-live="polite">
-          <div class="result-header">
-            <div class="result-header-left">
-              <button
-                type="button"
-                id="toggleResultBtn"
-                class="section-toggle-btn"
-                aria-expanded="true"
-                aria-label="Analyse-Ergebnis ein- oder ausklappen"
-                title="Ein-/Ausklappen"
-              ><span class="section-chevron" aria-hidden="true">▾</span></button>
-              <div>
-                <div class="result-badges" id="resultBadges"></div>
-                <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
-                <p id="resultMeta" class="muted-sm"></p>
-              </div>
-            </div>
+          <div class="result-header result-header-compact">
+            <button
+              type="button"
+              id="toggleResultBtn"
+              class="section-toggle-btn"
+              aria-expanded="true"
+              aria-label="Analyse-Ergebnis ein- oder ausklappen"
+              title="Ein-/Ausklappen"
+            ><span class="section-chevron" aria-hidden="true">▾</span></button>
             <div class="result-price-box" id="resultPriceBox">
               <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
               <strong id="resultPrice">—</strong>
               <span id="resultPriceTime" class="price-time"></span>
+            </div>
+            <div class="result-header-info">
+              <div class="result-badges" id="resultBadges"></div>
+              <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
+              <p id="resultMeta" class="muted-sm"></p>
             </div>
           </div>
 

@@ -768,9 +768,9 @@ function updateAnalyzeButtonState() {
       const elapsed = state.shortcutStartedAt
         ? ` · ${formatElapsedMs(Date.now() - state.shortcutStartedAt)}`
         : "";
-      el.tvShortcutLabel.textContent = `TV-Hybrid läuft${elapsed}`;
+      el.tvShortcutLabel.textContent = `Croc 3.0 läuft${elapsed}`;
     } else {
-      el.tvShortcutLabel.textContent = "🖥 TV-Hybrid";
+      el.tvShortcutLabel.textContent = "🖥 Croc 3.0";
     }
   }
 
@@ -785,11 +785,11 @@ function updateAnalyzeButtonState() {
     el.liveAnalyzeLabel.textContent =
       qLen > 0
         ? `Hybrid läuft${elapsed}`
-        : `Live-Check${elapsed}`;
+        : `OHLC läuft${elapsed}`;
   } else if (qLen > 0) {
     el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid + ${qLen} Chart`;
   } else {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Check`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} OHLC`;
   }
 }
 
@@ -1865,7 +1865,6 @@ function renderActiveEntry() {
     .join("");
 
   el.resultBadges.innerHTML = `
-    <span class="pill pill-silver">${escapeHtml(entrySym)}</span>
     ${isMultiScale ? `<span class="pill pill-accent">${escapeHtml(modeCfg.label)}</span>` : ""}
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
     <span class="pill pill-muted">${escapeHtml(sourceLabel(entry.source))}</span>
@@ -2372,10 +2371,11 @@ function wireEventListeners() {
       return;
     }
     const sym = state.activeSymbol || "XAGUSD";
+    const depth = state.aiDepth === "deep" ? "deep" : "fast";
     startShortcutWatch();
-    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(sym)}`;
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(`${sym}|${depth}`)}`;
     window.location.href = url;
-    showToast(`Starte TV-Hybrid (${sym}) – warte auf Screenshots & Analyse…`, "info");
+    showToast(`Starte Croc 3.0 (${sym} · ${depth === "deep" ? "Tief" : "Schnell"})…`, "info");
   });
 
   // Screenshot-Chips direkt in den Analyse-Badges -> Lightbox öffnen

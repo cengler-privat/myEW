@@ -3009,3 +3009,40 @@ kbd {
   border-radius: 10px;
   padding: 4px 10px;
 }
+
+/* -------------------------------------------------------------------------
+   Ergebnis-Header kompakt: Chevron + Kurs-Box links, Text rechts daneben
+   ------------------------------------------------------------------------- */
+.result-header-compact {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.result-header-compact .result-price-box {
+  min-width: auto;
+  padding: 7px 12px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.result-header-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.result-header-info h2 {
+  margin: 4px 0 2px;
+}
+
+@media (max-width: 540px) {
+  .result-header-compact {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .result-header-info {
+    flex-basis: 100%;
+  }
+}
