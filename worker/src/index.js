@@ -50,14 +50,14 @@ const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adapt
 const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
-let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0, lastKvReadAt: 0 };
+let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0, lastEdgeReadAt: 0 };
 let memoryMtRefreshRequestedAt = 0; // schnelles RAM-Signal im selben Isolate
-let memoryMtActiveLeaseUntil = 0;   // KV-geteiltes App-Aktiv-Lease (über alle Cloudflare-Isolates)
+let memoryMtActiveLeaseUntil = 0;   // Edge-Cache-geteiltes App-Aktiv-Lease (0 KV-Vorgänge!)
 let memoryMtActiveLeaseReadAt = 0;
-const MT_ACTIVE_LEASE_KEY = "meta:mt_active_until";
-const MT_ACTIVE_LEASE_TTL_MS = 4 * 60 * 1000;      // 4 Min Lease, Erneuerung frühestens alle 3 Min (~20 Writes/h aktiv)
-const MT_KV_ACTIVE_WRITE_INTERVAL_MS = 30 * 1000;  // Wenn App aktiv: max. alle 30s KV-Persist (Isolate-sicher)
-const MT_KV_WRITE_INTERVAL_MS = 60 * 60 * 1000;    // Im Leerlauf: max. 1x pro Stunde (außer bei Trade-/SL-/TP-Änderung)
+const MT_EDGE_LEASE_URL = "https://mt-internal.silber-ew.local/active-until";
+const MT_EDGE_STATE_URL = "https://mt-internal.silber-ew.local/state";
+const MT_ACTIVE_LEASE_TTL_MS = 4 * 60 * 1000;      // 4 Min Lease im kostenlosen Edge-Cache (0 KV-Writes)
+const MT_KV_WRITE_INTERVAL_MS = 60 * 60 * 1000;    // KV-Write max. 1x pro Stunde (außer bei echter Trade-/SL-/TP-Änderung)
 let memoryFfCalendarCache = { fetchedAt: 0, data: null };
 const FF_CALENDAR_TTL_MS = 30 * 60 * 1000; // 30 Minuten Cache für ForexFactory-Kalender
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -601,8 +601,11 @@ async function callGeminiWithFailover(env, contents, options = {}) {
           ok: true,
         });
 
+        const hadFailure = (health[modelName]?.fails || 0) > 0 || (health[modelName]?.blockedUntil || 0) > 0;
         recordModelHealthSuccess(health, modelName, durMs);
-        await saveModelHealth(env, health);
+        if (hadFailure || healthDirty) {
+          await saveModelHealth(env, health);
+        }
 
         // Letztes funktionierendes Modell pro Tier cachen – niemals Flash-Lite als Primär-Cache festnageln
         const isLiteModel = /lite/i.test(modelName);
@@ -2583,15 +2586,20 @@ function buildMtStructureSignature(positions, orders) {
   return `${pSig}#${oSig}`;
 }
 
-async function isMtAppActive(env) {
+function getEdgeCache() {
+  return typeof caches !== "undefined" && caches?.default ? caches.default : null;
+}
+
+async function isMtAppActive() {
   const now = Date.now();
   if (memoryMtActiveLeaseUntil > now) return true;
-  if (!env?.EW_HISTORY) return false;
-  if (now - memoryMtActiveLeaseReadAt < 4_000) return false;
+  const cache = getEdgeCache();
+  if (!cache || now - memoryMtActiveLeaseReadAt < 4_000) return false;
   memoryMtActiveLeaseReadAt = now;
   try {
-    const raw = await env.EW_HISTORY.get(MT_ACTIVE_LEASE_KEY);
-    const until = Number(raw || 0);
+    const res = await cache.match(MT_EDGE_LEASE_URL);
+    if (!res) return false;
+    const until = Number((await res.text()) || 0);
     if (Number.isFinite(until) && until > memoryMtActiveLeaseUntil) {
       memoryMtActiveLeaseUntil = until;
     }
@@ -2601,17 +2609,22 @@ async function isMtAppActive(env) {
   }
 }
 
-async function touchMtActiveLease(env) {
+async function touchMtActiveLease() {
   const now = Date.now();
   memoryMtRefreshRequestedAt = now;
-  // KV-Lease nur erneuern, wenn Restlaufzeit < 60s (also max. 1 KV-Write alle 3 Minuten bei aktiver App)
-  if (!env?.EW_HISTORY) return;
   if (memoryMtActiveLeaseUntil - now >= 60_000) return;
   const nextUntil = now + MT_ACTIVE_LEASE_TTL_MS;
   memoryMtActiveLeaseUntil = nextUntil;
   memoryMtActiveLeaseReadAt = now;
+  const cache = getEdgeCache();
+  if (!cache) return;
   try {
-    await env.EW_HISTORY.put(MT_ACTIVE_LEASE_KEY, String(nextUntil), { expirationTtl: 300 });
+    await cache.put(
+      MT_EDGE_LEASE_URL,
+      new Response(String(nextUntil), {
+        headers: { "Content-Type": "text/plain", "Cache-Control": "public, max-age=300" },
+      })
+    );
   } catch {
     // ignore
   }
@@ -2619,13 +2632,35 @@ async function touchMtActiveLease(env) {
 
 async function loadMtState(env) {
   const now = Date.now();
-  // Frischer RAM-Stand (< 12s) direkt ausliefern; danach kurz mit KV abgleichen (Isolate-Sicherheit)
-  if (memoryMtState.data && now - Math.max(memoryMtState.lastPushAt || 0, memoryMtState.lastKvReadAt || 0) < 12_000) {
+  // 1. Frischer RAM-Stand (< 12s) direkt ausliefern
+  if (memoryMtState.data && now - Math.max(memoryMtState.lastPushAt || 0, memoryMtState.lastEdgeReadAt || 0) < 12_000) {
     return memoryMtState.data;
   }
+  // 2. Kostenloser Cloudflare Edge-Cache (Isolate-übergreifend, 0 KV-Vorgänge!)
+  const cache = getEdgeCache();
+  if (cache) {
+    try {
+      memoryMtState.lastEdgeReadAt = now;
+      const edgeRes = await cache.match(MT_EDGE_STATE_URL);
+      if (edgeRes) {
+        const edgeData = await edgeRes.json();
+        if (edgeData && typeof edgeData === "object") {
+          const memTs = memoryMtState.data?.updatedAt ? Date.parse(memoryMtState.data.updatedAt) : 0;
+          const edgeTs = edgeData.updatedAt ? Date.parse(edgeData.updatedAt) : 0;
+          if (!memoryMtState.data || edgeTs >= memTs) {
+            memoryMtState.data = edgeData;
+            memoryMtState.structureSig = buildMtStructureSignature(edgeData.positions, edgeData.orders);
+          }
+          return memoryMtState.data;
+        }
+      }
+    } catch {
+      // ignore edge cache read error
+    }
+  }
+  // 3. KV-Fallback nur bei kaltem Edge-Cache
   if (!env?.EW_HISTORY) return memoryMtState.data || null;
   try {
-    memoryMtState.lastKvReadAt = now;
     const data = await env.EW_HISTORY.get(MT_STATE_KEY, "json");
     if (data && typeof data === "object") {
       const memTs = memoryMtState.data?.updatedAt ? Date.parse(memoryMtState.data.updatedAt) : 0;
@@ -2659,17 +2694,17 @@ async function formatMtContextForSymbol(env, symbol) {
 async function handleGetMtPing(request, env) {
   const now = Date.now();
   const ramRequested = memoryMtRefreshRequestedAt > (memoryMtState.lastPushAt || 0);
-  const leaseActive = await isMtAppActive(env);
+  const leaseActive = await isMtAppActive();
   const pushAgeMs = now - (memoryMtState.lastPushAt || 0);
-  const refreshNeeded = ramRequested || (leaseActive && pushAgeMs >= 12_000);
+  const refreshNeeded = ramRequested || (leaseActive && pushAgeMs >= 20_000);
   return jsonResponse({ ok: true, refreshNeeded, leaseActive }, 200, request, env);
 }
 
 async function handleGetMtState(request, env) {
-  // App ist aktiv -> RAM-Signal + KV-Lease setzen (Isolate-übergreifend, max. 1 Write / 3 Min)
+  // App ist aktiv -> RAM-Signal + kostenloses Edge-Cache-Lease setzen (0 KV-Writes!)
   const reqUrl = new URL(request.url);
   if (reqUrl.searchParams.get("refresh") === "1" || !memoryMtState.data) {
-    await touchMtActiveLease(env);
+    await touchMtActiveLease();
   }
   try {
     const state = await loadMtState(env);
@@ -2787,16 +2822,27 @@ async function handlePostMtState(request, env) {
   const nextSig = buildMtStructureSignature(positions, orders);
   const now = Date.now();
   const structureChanged = nextSig !== memoryMtState.structureSig;
-  const appActive = await isMtAppActive(env);
-  const kvIntervalMs = appActive ? MT_KV_ACTIVE_WRITE_INTERVAL_MS : MT_KV_WRITE_INTERVAL_MS;
   const shouldPersistKv =
     structureChanged ||
     !memoryMtState.lastKvWriteAt ||
-    now - memoryMtState.lastKvWriteAt >= kvIntervalMs;
+    now - memoryMtState.lastKvWriteAt >= MT_KV_WRITE_INTERVAL_MS;
 
   memoryMtState.data = payload;
   memoryMtState.structureSig = nextSig;
   memoryMtState.lastPushAt = now;
+
+  // Live-Stand sofort in den kostenlosen Cloudflare Edge-Cache schreiben (Isolate-übergreifend, 0 KV-Writes!)
+  const cache = getEdgeCache();
+  if (cache) {
+    await cache
+      .put(
+        MT_EDGE_STATE_URL,
+        new Response(JSON.stringify(payload), {
+          headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" },
+        })
+      )
+      .catch(() => {});
+  }
 
   try {
     if (shouldPersistKv) {
