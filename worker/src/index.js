@@ -779,8 +779,68 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
 }`;
 }
 
+function repairJsonString(str) {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  const len = str.length;
+
+  for (let i = 0; i < len; i++) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === "\\") {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === "\n") {
+        out += "\\n";
+      } else if (ch === "\r") {
+        out += "\\r";
+      } else if (ch === "\t") {
+        out += "\\t";
+      } else {
+        out += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      out += ch;
+      inString = true;
+      continue;
+    }
+    // JS-Kommentare außerhalb von Strings entfernen
+    if (ch === "/" && str[i + 1] === "/") {
+      while (i < len && str[i] !== "\n") i++;
+      out += "\n";
+      continue;
+    }
+    if (ch === "/" && str[i + 1] === "*") {
+      i += 2;
+      while (i < len && !(str[i] === "*" && str[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    // Trailing Comma vor } oder ] entfernen
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < len && /\s/.test(str[j])) j++;
+      if (str[j] === "}" || str[j] === "]") {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function extractJsonObject(rawText) {
-  const cleaned = rawText
+  const cleaned = String(rawText || "")
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
@@ -791,10 +851,16 @@ export function extractJsonObject(rawText) {
   } catch {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
+    const candidate = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      try {
+        return JSON.parse(repairJsonString(candidate));
+      } catch (err) {
+        throw new Error(`Gemini-Antwort enthielt kein gültiges JSON (${err.message}).`);
+      }
     }
-    throw new Error("Gemini-Antwort enthielt kein gültiges JSON.");
   }
 }
 
@@ -2079,7 +2145,26 @@ async function handleAnalyzeLive(request, env) {
       [{ role: "user", parts }],
       { aiDepth }
     );
-    let parsedJson = extractJsonObject(rawText);
+    let parsedJson;
+    try {
+      parsedJson = extractJsonObject(rawText);
+    } catch {
+      const jsonFixRes = await callGeminiWithFailover(
+        env,
+        [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Korrigiere ausschließlich die JSON-Syntax des folgenden Texts und gib NUR valides JSON ohne Markdown oder Zusatztext zurück:\n\n${rawText}`,
+              },
+            ],
+          },
+        ],
+        { aiDepth: "fast" }
+      );
+      parsedJson = extractJsonObject(jsonFixRes.rawText);
+    }
     let analysis = normalizeMultiScaleAnalysis(parsedJson, liveSnapshot);
 
     // Deterministische EW-Regelprüfung + automatische 1-Pass Self-Correction bei Verstößen
