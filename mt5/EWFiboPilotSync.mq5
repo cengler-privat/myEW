@@ -10,7 +10,7 @@
 
 input string InpWorkerUrl      = "https://silber-ew-fibo-pilot.cf-5a7.workers.dev/mt-state";
 input string InpAppToken       = "";       // Dein X-App-Token aus den PWA-Einstellungen
-input int    InpPingSec        = 15;       // On-Demand-Check Intervall (0 KV-Kosten)
+input int    InpPingSec        = 5;        // On-Demand-Check Intervall in Sek. (0 KV-Kosten)
 input int    InpIdleSyncSec    = 3600;     // Ruhe-Sync ohne App-Anfrage (Standard: 1x pro Stunde)
 input bool   InpIncludeAccount = true;     // Balance/Equity/PnL mitsenden (ohne Kontonummer)
 input int    InpTimeoutMs      = 8000;     // WebRequest Timeout in ms

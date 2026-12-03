@@ -105,6 +105,10 @@ const state = {
   isSyncing: false,
   nextLiveAvailableAt: 0,
   liveCooldownTimerId: null,
+  mt5NextRefreshAt: 0,
+  mt5CountdownTimerId: null,
+  mt5FollowupTimerIds: [],
+  mt5Refreshing: false,
   deferredInstallPrompt: null,
 };
 
@@ -1177,9 +1181,38 @@ function renderMarketInfoBlock() {
   el.infoBody.innerHTML = groupsHtml;
 }
 
+const MT5_ACTIVE_REFRESH_MS = 15_000;
+const MT5_FOLLOWUP_MS = 5_500;
+
+function getMt5CountdownLabel() {
+  if (state.mt5Refreshing) return "…";
+  if (!state.mt5NextRefreshAt) return "15s";
+  const remSec = Math.max(0, Math.ceil((state.mt5NextRefreshAt - Date.now()) / 1000));
+  return `${remSec}s`;
+}
+
+function updateMt5CountdownBadge() {
+  const span = document.getElementById("mt5CountdownText");
+  if (!span) return;
+  span.textContent = getMt5CountdownLabel();
+}
+
+function clearMt5FollowupTimers() {
+  if (Array.isArray(state.mt5FollowupTimerIds)) {
+    state.mt5FollowupTimerIds.forEach((id) => clearTimeout(id));
+  }
+  state.mt5FollowupTimerIds = [];
+}
+
 async function syncMt5State(requestFresh = false) {
   if (!isConfigured() || !state.mt5Enabled) return;
   try {
+    if (requestFresh) {
+      clearMt5FollowupTimers();
+      state.mt5Refreshing = true;
+      state.mt5NextRefreshAt = Date.now() + MT5_ACTIVE_REFRESH_MS;
+      updateMt5CountdownBadge();
+    }
     const path = requestFresh ? "/mt-state?refresh=1" : "/mt-state";
     const data = await apiFetch(path, { method: "GET" });
     if (data && data.ok) {
@@ -1187,16 +1220,20 @@ async function syncMt5State(requestFresh = false) {
       renderMt5PositionsBar();
       updateEwChartOverlays();
     }
-    // Wenn ein frischer On-Demand-Abruf angefordert wurde, kurz nach dem MT5-Ping (6s & 17s) nachladen
+    // Kurz nach dem 5s-MT5-Ping die frisch gepushten Live-Werte aus dem Worker-RAM abholen (0 KV-Writes)
     if (requestFresh) {
-      setTimeout(() => {
-        if (!document.hidden && isConfigured() && state.mt5Enabled) syncMt5State(false);
-      }, 6_000);
-      setTimeout(() => {
-        if (!document.hidden && isConfigured() && state.mt5Enabled) syncMt5State(false);
-      }, 17_000);
+      const t1 = setTimeout(() => {
+        state.mt5Refreshing = false;
+        updateMt5CountdownBadge();
+        if (!document.hidden && isConfigured() && state.mt5Enabled) {
+          syncMt5State(false);
+        }
+      }, MT5_FOLLOWUP_MS);
+      state.mt5FollowupTimerIds.push(t1);
     }
   } catch {
+    state.mt5Refreshing = false;
+    updateMt5CountdownBadge();
     // MT5-Sync-Fehler blockiert die App nicht
   }
 }
@@ -1487,7 +1524,7 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
         ${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}
-        <button type="button" class="btn-icon" data-mt5-refresh="1" title="Aktuelle MT5-Daten jetzt anfordern" aria-label="MT5 aktualisieren" style="padding:1px 5px;font-size:0.78rem;">↻</button>
+        <button type="button" class="mt5-refresh-btn" data-mt5-refresh="1" title="Aktuelle MT5-Daten sofort anfordern (Auto-Update alle 15 s bei aktivem Tab)" aria-label="MT5 aktualisieren">↻ <span id="mt5CountdownText">${escapeHtml(getMt5CountdownLabel())}</span></button>
       </span>
     </div>
     ${silverRowHtml}
@@ -1625,9 +1662,26 @@ function startMt5Polling() {
     clearInterval(state.mt5TimerId);
     state.mt5TimerId = null;
   }
+  if (state.mt5CountdownTimerId) {
+    clearInterval(state.mt5CountdownTimerId);
+    state.mt5CountdownTimerId = null;
+  }
+  clearMt5FollowupTimers();
+  state.mt5Refreshing = false;
   if (!isConfigured() || !state.mt5Enabled) return;
-  // On-Demand statt 15s-Dauer-Polling: beim Öffnen einmal frisch anfordern
+
+  // Bei aktivem Tab alle 15 s frische Live-Daten (Equity/Margin/Frei) über Worker-RAM anfordern (0 KV-Writes)
   syncMt5State(true);
+  state.mt5TimerId = setInterval(() => {
+    if (!document.hidden && isConfigured() && state.mt5Enabled) {
+      syncMt5State(true);
+    }
+  }, MT5_ACTIVE_REFRESH_MS);
+  state.mt5CountdownTimerId = setInterval(() => {
+    if (!document.hidden && isConfigured() && state.mt5Enabled) {
+      updateMt5CountdownBadge();
+    }
+  }, 1_000);
 }
 
 async function syncFavorites() {
@@ -3545,19 +3599,19 @@ function wireEventListeners() {
     applySectionCollapseUI();
   });
 
-  // Manueller On-Demand Refresh im MT5-Header
+  // Manueller On-Demand Refresh im MT5-Header (startet auch den 15s-Countdown sauber neu)
   el.mt5HeaderSummary.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-mt5-refresh]");
     if (!btn) return;
     e.stopPropagation();
     showToast("Fordere aktuelle MT5-Daten an…", "info");
-    syncMt5State(true);
+    startMt5Polling();
   });
 
-  // Beim Zurückkehren in die App einmalig frische MT5-Daten anfordern
+  // Beim Zurückkehren in die App sofort frische MT5-Daten anfordern & Zyklus neu starten
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && isConfigured() && state.mt5Enabled) {
-      syncMt5State(true);
+      startMt5Polling();
     }
   });
 
