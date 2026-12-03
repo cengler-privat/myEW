@@ -50,6 +50,8 @@ const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adapt
 const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
+let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0 };
+const MT_KV_WRITE_INTERVAL_MS = 10 * 60 * 1000; // KV-Write max. alle 10 Min (außer bei echter Trade-/SL-/TP-Änderung)
 let memoryFfCalendarCache = { fetchedAt: 0, data: null };
 const FF_CALENDAR_TTL_MS = 30 * 60 * 1000; // 30 Minuten Cache für ForexFactory-Kalender
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -2465,11 +2467,32 @@ export function normalizeMtSymbol(raw) {
   return sanitizeSymbol(sym);
 }
 
+function buildMtStructureSignature(positions, orders) {
+  const pSig = (positions || [])
+    .map((p) => `${p.ticket}:${p.symbol}:${p.type}:${p.volume}:${p.sl ?? ""}:${p.tp ?? ""}`)
+    .sort()
+    .join("|");
+  const oSig = (orders || [])
+    .map((o) => `${o.ticket}:${o.symbol}:${o.type}:${o.volume}:${o.price}:${o.sl ?? ""}:${o.tp ?? ""}`)
+    .sort()
+    .join("|");
+  return `${pSig}#${oSig}`;
+}
+
 async function loadMtState(env) {
+  if (memoryMtState.data) return memoryMtState.data;
   if (!env?.EW_HISTORY) return null;
   try {
     const data = await env.EW_HISTORY.get(MT_STATE_KEY, "json");
-    return data && typeof data === "object" ? data : null;
+    if (data && typeof data === "object") {
+      memoryMtState = {
+        data,
+        structureSig: buildMtStructureSignature(data.positions, data.orders),
+        lastKvWriteAt: Date.now(),
+      };
+      return data;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -2603,14 +2626,29 @@ async function handlePostMtState(request, env) {
     orders,
   };
 
+  const nextSig = buildMtStructureSignature(positions, orders);
+  const now = Date.now();
+  const structureChanged = nextSig !== memoryMtState.structureSig;
+  const shouldPersistKv =
+    structureChanged ||
+    !memoryMtState.lastKvWriteAt ||
+    now - memoryMtState.lastKvWriteAt >= MT_KV_WRITE_INTERVAL_MS;
+
+  memoryMtState.data = payload;
+  memoryMtState.structureSig = nextSig;
+
   try {
-    await env.EW_HISTORY.put(MT_STATE_KEY, JSON.stringify(payload));
+    if (shouldPersistKv) {
+      await env.EW_HISTORY.put(MT_STATE_KEY, JSON.stringify(payload));
+      memoryMtState.lastKvWriteAt = now;
+    }
     return jsonResponse(
       {
         ok: true,
         updatedAt: payload.updatedAt,
         positionsCount: positions.length,
         ordersCount: orders.length,
+        kvPersisted: shouldPersistKv,
       },
       200,
       request,
