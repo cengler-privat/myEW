@@ -52,6 +52,9 @@
         </div>
       </div>
 
+      <!-- Navigation Variante 1: Kompakte Sprung-Pills direkt in der Topbar -->
+      <nav id="navTopbarPills" class="nav-topbar-pills hidden" aria-label="Schnellnavigation zu Blöcken"></nav>
+
       <div class="topbar-actions">
         <button
           type="button"
@@ -99,6 +102,16 @@
             <button type="button" id="installPwaBtn" class="menu-item hidden" role="menuitem">
               <span>📲 App installieren</span>
             </button>
+            <div class="menu-divider" role="separator"></div>
+            <div class="menu-nav-switcher" role="group" aria-label="Navigations-Stil testen">
+              <span class="menu-nav-label">🧭 Navigation</span>
+              <div id="menuNavModeGroup" class="menu-nav-btns">
+                <button type="button" class="menu-nav-btn" data-nav-mode="pills" title="1: Topbar-Pills">1</button>
+                <button type="button" class="menu-nav-btn" data-nav-mode="dock" title="2: Mini-Dock (Rand / Bottom-Bar)">2</button>
+                <button type="button" class="menu-nav-btn" data-nav-mode="tabs" title="3: Fokus-Tabs">3</button>
+                <button type="button" class="menu-nav-btn" data-nav-mode="off" title="Navigation aus">Aus</button>
+              </div>
+            </div>
             <div class="menu-divider" role="separator"></div>
             <button type="button" id="openSettingsBtn" class="menu-item" role="menuitem">
               <span>⚙ Einstellungen</span>
@@ -205,6 +218,9 @@
           <span class="scen-prob">—</span>
         </button>
       </div>
+
+      <!-- Navigation Variante 3: Fokus-Tabs (Alle | MT5 | Analyse | Chart | Makro) -->
+      <div id="navFocusTabs" class="nav-focus-tabs hidden" role="tablist" aria-label="Block-Fokus wählen"></div>
 
       <span id="contextPreviewText" class="sr-only"></span>
       <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
@@ -442,6 +458,9 @@
     </main>
   </div>
 
+  <!-- Navigation Variante 2: Responsive Mini-Dock (Desktop: rechter Rand · Mobile: Bottom-Bar) -->
+  <nav id="navFloatingDock" class="nav-floating-dock hidden" aria-label="Schwebende Block-Navigation"></nav>
+
   <!-- Settings Modal -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal">
@@ -469,6 +488,16 @@
               <small class="context-preview">Synchronisiert offene MT5-Positionen &amp; Pending Orders in den EW-Chart und KI-Kontext.</small>
             </span>
           </label>
+        </div>
+
+        <div class="field-group">
+          <label for="navModeSelect" class="field-label">🧭 Block-Navigation (zum Testen)</label>
+          <select id="navModeSelect" class="input">
+            <option value="pills">1 · Topbar-Pills (kompakt im Header)</option>
+            <option value="dock">2 · Mini-Dock (Desktop: Rand · Mobile: Bottom-Bar)</option>
+            <option value="tabs">3 · Fokus-Tabs (Alle | MT5 | Analyse | Chart | Makro)</option>
+            <option value="off">Aus</option>
+          </select>
         </div>
 
         <div class="menu-divider" style="margin: 12px 0;"></div>

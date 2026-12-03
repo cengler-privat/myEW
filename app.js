@@ -55,6 +55,9 @@ const state = {
   mt5OpenSymbols: new Set(),
   mt5Sort: { key: "time", dir: "desc" }, // Default: neueste oben
   blockOrder: [...DEFAULT_BLOCK_ORDER],
+  navMode: "pills", // "pills" (1) | "dock" (2) | "tabs" (3) | "off"
+  navFocusBlock: "all", // "all" | "mt5" | "result" | "chart" | "info"
+  activeVisibleBlock: null,
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
   aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
@@ -135,6 +138,11 @@ const el = {
   syncBtn: document.getElementById("syncBtn"),
   syncIcon: document.getElementById("syncIcon"),
   openSettingsBtn: document.getElementById("openSettingsBtn"),
+  navTopbarPills: document.getElementById("navTopbarPills"),
+  navFloatingDock: document.getElementById("navFloatingDock"),
+  navFocusTabs: document.getElementById("navFocusTabs"),
+  menuNavModeGroup: document.getElementById("menuNavModeGroup"),
+  navModeSelect: document.getElementById("navModeSelect"),
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
   primaryCol: document.getElementById("primaryCol"),
@@ -526,6 +534,9 @@ function loadSettings() {
     if (typeof parsed.mt5Enabled === "boolean") {
       state.mt5Enabled = parsed.mt5Enabled;
     }
+    if (["pills", "dock", "tabs", "off"].includes(parsed.navMode)) {
+      state.navMode = parsed.navMode;
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -559,6 +570,7 @@ function saveSettings() {
       ewShowEma: state.ewShowEma,
       ewShowMt5: state.ewShowMt5,
       mt5Enabled: state.mt5Enabled,
+      navMode: state.navMode,
     })
   );
 }
@@ -600,6 +612,194 @@ function applyBlockOrder() {
     if (node) el.primaryCol.appendChild(node);
   }
   applyTvHeight();
+  renderBlockNavigation();
+}
+
+// ---------------------------------------------------------------------------
+// Block-Navigation (Varianten 1: Topbar-Pills · 2: Mini-Dock · 3: Fokus-Tabs)
+// ---------------------------------------------------------------------------
+
+const NAV_BLOCK_META = {
+  mt5: { id: "mt5", label: "MT5", icon: "📊" },
+  result: { id: "result", label: "Analyse", icon: "📐" },
+  chart: { id: "chart", label: "Chart", icon: "📈" },
+  info: { id: "info", label: "Makro", icon: "📅" },
+};
+
+function getVisibleNavBlocks() {
+  const mt5Visible = Boolean(state.mt5Enabled && state.mt5State && state.mt5State.connected);
+  return state.blockOrder
+    .filter((id) => NAV_BLOCK_META[id] && (id !== "mt5" || mt5Visible))
+    .map((id) => NAV_BLOCK_META[id]);
+}
+
+function getBlockElement(blockId) {
+  return el.primaryCol?.querySelector(`:scope > .layout-block[data-block-id="${blockId}"]`) || null;
+}
+
+function expandBlockIfCollapsed(blockId) {
+  let changed = false;
+  if (blockId === "mt5" && state.mt5Collapsed) {
+    state.mt5Collapsed = false;
+    changed = true;
+  } else if (blockId === "result" && state.resultCollapsed) {
+    state.resultCollapsed = false;
+    changed = true;
+  } else if (blockId === "chart" && state.tvCollapsed) {
+    state.tvCollapsed = false;
+    changed = true;
+  } else if (blockId === "info" && state.infoCollapsed) {
+    state.infoCollapsed = false;
+    changed = true;
+  }
+  if (changed) {
+    saveSettings();
+    applySectionCollapseUI();
+    if (blockId === "chart") {
+      renderTradingViewWidget();
+    }
+  }
+}
+
+function applyNavFocusVisibility() {
+  if (!el.primaryCol) return;
+  const isTabMode = state.navMode === "tabs";
+  const focus = isTabMode ? state.navFocusBlock : "all";
+  el.primaryCol.querySelectorAll(":scope > .layout-block[data-block-id]").forEach((node) => {
+    const id = node.getAttribute("data-block-id");
+    const hide = isTabMode && focus !== "all" && id !== focus;
+    node.classList.toggle("nav-tab-hidden", hide);
+  });
+  if (isTabMode && focus === "chart" && state.ewChart && el.ewChartContainer) {
+    requestAnimationFrame(() => {
+      if (state.ewChart && el.ewChartContainer) {
+        state.ewChart.applyOptions({ width: Math.max(260, el.ewChartContainer.clientWidth) });
+      }
+    });
+  }
+}
+
+function jumpToBlock(blockId) {
+  if (blockId === "top") {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  expandBlockIfCollapsed(blockId);
+  const node = getBlockElement(blockId);
+  if (!node) return;
+  const sticky = document.querySelector(".sticky-chrome");
+  const offset = (sticky ? sticky.offsetHeight : 0) + 10;
+  const top = Math.max(0, window.scrollY + node.getBoundingClientRect().top - offset);
+  window.scrollTo({ top, behavior: "smooth" });
+  state.activeVisibleBlock = blockId;
+  syncActiveNavHighlights();
+}
+
+function syncActiveNavHighlights() {
+  const activeId = state.activeVisibleBlock;
+  el.navTopbarPills?.querySelectorAll("[data-nav-target]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-nav-target") === activeId);
+  });
+  el.navFloatingDock?.querySelectorAll("[data-nav-target]").forEach((btn) => {
+    const target = btn.getAttribute("data-nav-target");
+    btn.classList.toggle("active", target !== "top" && target === activeId);
+  });
+}
+
+function updateActiveBlockFromScroll() {
+  if (state.navMode !== "pills" && state.navMode !== "dock") return;
+  const sticky = document.querySelector(".sticky-chrome");
+  const threshold = (sticky ? sticky.offsetHeight : 0) + 40;
+  const blocks = getVisibleNavBlocks();
+  let bestId = blocks[0]?.id || null;
+  for (const b of blocks) {
+    const node = getBlockElement(b.id);
+    if (!node || node.classList.contains("hidden")) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.top <= threshold) {
+      bestId = b.id;
+    }
+  }
+  if (bestId !== state.activeVisibleBlock) {
+    state.activeVisibleBlock = bestId;
+    syncActiveNavHighlights();
+  }
+}
+
+function setNavMode(mode, notify = false) {
+  if (!["pills", "dock", "tabs", "off"].includes(mode)) return;
+  state.navMode = mode;
+  if (mode !== "tabs") {
+    state.navFocusBlock = "all";
+  }
+  saveSettings();
+  renderBlockNavigation();
+  if (notify) {
+    const names = {
+      pills: "Navigation 1: Topbar-Pills",
+      dock: "Navigation 2: Mini-Dock",
+      tabs: "Navigation 3: Fokus-Tabs",
+      off: "Navigation ausgeblendet",
+    };
+    showToast(names[mode] || mode, "info");
+  }
+}
+
+function renderBlockNavigation() {
+  const mode = state.navMode || "pills";
+  const blocks = getVisibleNavBlocks();
+
+  if (mode === "tabs" && state.navFocusBlock !== "all" && !blocks.some((b) => b.id === state.navFocusBlock)) {
+    state.navFocusBlock = "all";
+  }
+
+  document.body.classList.toggle("has-bottom-dock", mode === "dock");
+  el.navTopbarPills?.classList.toggle("hidden", mode !== "pills");
+  el.navFloatingDock?.classList.toggle("hidden", mode !== "dock");
+  el.navFocusTabs?.classList.toggle("hidden", mode !== "tabs");
+
+  el.menuNavModeGroup?.querySelectorAll("[data-nav-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-nav-mode") === mode);
+  });
+  if (el.navModeSelect) {
+    el.navModeSelect.value = mode;
+  }
+
+  if (mode === "pills" && el.navTopbarPills) {
+    el.navTopbarPills.innerHTML = blocks
+      .map(
+        (b) =>
+          `<button type="button" class="nav-pill-btn${state.activeVisibleBlock === b.id ? " active" : ""}" data-nav-target="${b.id}" title="Zu ${b.label} springen">${b.label}</button>`
+      )
+      .join("");
+  }
+
+  if (mode === "dock" && el.navFloatingDock) {
+    el.navFloatingDock.innerHTML =
+      blocks
+        .map(
+          (b) =>
+            `<button type="button" class="nav-dock-btn${state.activeVisibleBlock === b.id ? " active" : ""}" data-nav-target="${b.id}" title="Zu ${b.label} springen"><span class="nav-dock-ico">${b.icon}</span><span>${b.label}</span></button>`
+        )
+        .join("") +
+      `<div class="nav-dock-sep" aria-hidden="true"></div>` +
+      `<button type="button" class="nav-dock-btn" data-nav-target="top" title="Nach oben"><span class="nav-dock-ico">↑</span><span>Oben</span></button>`;
+  }
+
+  if (mode === "tabs" && el.navFocusTabs) {
+    const tabItems = [{ id: "all", label: "Alle" }, ...blocks];
+    el.navFocusTabs.innerHTML = tabItems
+      .map(
+        (t) =>
+          `<button type="button" role="tab" aria-selected="${state.navFocusBlock === t.id ? "true" : "false"}" class="nav-tab-btn${state.navFocusBlock === t.id ? " active" : ""}" data-nav-tab="${t.id}">${t.label}</button>`
+      )
+      .join("");
+  }
+
+  applyNavFocusVisibility();
+  if (mode === "pills" || mode === "dock") {
+    updateActiveBlockFromScroll();
+  }
 }
 
 function wireBlockDragAndDrop() {
@@ -1465,10 +1665,12 @@ function renderMt5PositionsBar() {
   if (!el.mt5Section || !el.mt5HeaderSummary || !el.mt5Body) return;
   if (!state.mt5Enabled || !state.mt5State || !state.mt5State.connected) {
     el.mt5Section.classList.add("hidden");
+    renderBlockNavigation();
     return;
   }
 
   el.mt5Section.classList.remove("hidden");
+  renderBlockNavigation();
   const mt = state.mt5State;
   const acc = mt.account || {};
   const curr = acc.currency || "EUR";
@@ -3082,6 +3284,7 @@ function openSettingsModal() {
   el.macShortcutNameInput.value = state.macShortcutName;
   el.debugModeCheckbox.checked = state.debugMode;
   if (el.mt5EnabledCheckbox) el.mt5EnabledCheckbox.checked = state.mt5Enabled;
+  if (el.navModeSelect) el.navModeSelect.value = state.navMode;
   el.testConnectionStatus.classList.add("hidden");
   el.settingsModal.classList.remove("hidden");
   el.workerUrlInput.focus();
@@ -3430,10 +3633,15 @@ function wireEventListeners() {
     state.macShortcutName = el.macShortcutNameInput.value.trim() || "Silber EW Analyse (15m + 1h)";
     state.debugMode = el.debugModeCheckbox.checked;
     state.mt5Enabled = el.mt5EnabledCheckbox ? el.mt5EnabledCheckbox.checked : true;
+    if (el.navModeSelect) {
+      state.navMode = el.navModeSelect.value || "pills";
+      if (state.navMode !== "tabs") state.navFocusBlock = "all";
+    }
     saveSettings();
     updateConfigurationUI();
     updateDebugUI();
     applyMt5EnabledUI();
+    renderBlockNavigation();
     closeSettingsModal();
     showToast("Einstellungen gespeichert.", "ok");
     if (isConfigured()) {
@@ -3612,6 +3820,52 @@ function wireEventListeners() {
     saveSettings();
     applySectionCollapseUI();
   });
+
+  // Block-Navigation: 1-Klick Umschalter im ☰-Menü
+  el.menuNavModeGroup?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-nav-mode]");
+    if (!btn) return;
+    e.stopPropagation();
+    setNavMode(btn.getAttribute("data-nav-mode"), true);
+    closeAppMenu();
+  });
+
+  // Variante 1 (Topbar-Pills) & Variante 2 (Mini-Dock)
+  const onNavJumpClick = (e) => {
+    const btn = e.target.closest("[data-nav-target]");
+    if (!btn) return;
+    jumpToBlock(btn.getAttribute("data-nav-target"));
+  };
+  el.navTopbarPills?.addEventListener("click", onNavJumpClick);
+  el.navFloatingDock?.addEventListener("click", onNavJumpClick);
+
+  // Variante 3 (Fokus-Tabs)
+  el.navFocusTabs?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-nav-tab]");
+    if (!btn) return;
+    const target = btn.getAttribute("data-nav-tab") || "all";
+    state.navFocusBlock = target;
+    if (target !== "all") {
+      expandBlockIfCollapsed(target);
+    }
+    renderBlockNavigation();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  // Aktiven Block beim Scrollen automatisch markieren (rAF-throttled)
+  let navScrollTicking = false;
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (navScrollTicking) return;
+      navScrollTicking = true;
+      requestAnimationFrame(() => {
+        navScrollTicking = false;
+        updateActiveBlockFromScroll();
+      });
+    },
+    { passive: true }
+  );
 
   // Sortierung per Klick auf Spalten-Überschriften in MT5-Tabelle
   el.mt5Body.addEventListener("click", (e) => {
