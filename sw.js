@@ -5,7 +5,7 @@
  *   in IndexedDB ab und leitet auf ./?shared=1 weiter.
  */
 
-const CACHE_NAME = "silber-ew-shell-v54";
+const CACHE_NAME = "silber-ew-shell-v55";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",

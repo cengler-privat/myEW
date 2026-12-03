@@ -1026,20 +1026,42 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
-function formatFfEventDate(isoStr) {
-  const ms = Date.parse(isoStr || "");
-  if (!Number.isFinite(ms)) return isoStr || "—";
-  try {
-    return new Intl.DateTimeFormat("de-DE", {
-      weekday: "short",
-      day: "2-digit",
-      month: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ms));
-  } catch {
-    return isoStr;
-  }
+const WEEKDAY_2CHAR = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+
+function formatFfDayLabel(dateObj) {
+  const wd = WEEKDAY_2CHAR[dateObj.getDay()] || "";
+  const dd = String(dateObj.getDate()).padStart(2, "0");
+  const mm = String(dateObj.getMonth() + 1).padStart(2, "0");
+  return `${wd} ${dd}.${mm}.`;
+}
+
+function formatFfTimeOnly(dateObj) {
+  const hh = String(dateObj.getHours()).padStart(2, "0");
+  const mi = String(dateObj.getMinutes()).padStart(2, "0");
+  return `${hh}:${mi}`;
+}
+
+function getLocalDayKey(dateObj) {
+  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}-${String(
+    dateObj.getDate()
+  ).padStart(2, "0")}`;
+}
+
+function parseNumericMetric(raw) {
+  if (raw === null || raw === undefined) return null;
+  const m = String(raw).replace(",", ".").match(/-?\d+(?:\.\d+)?/);
+  return m ? Number(m[0]) : null;
+}
+
+function evaluateFfActualClass(ev) {
+  const act = parseNumericMetric(ev.actual);
+  if (act === null) return "";
+  const ref = parseNumericMetric(ev.forecast) ?? parseNumericMetric(ev.previous);
+  if (ref === null || act === ref) return "neutral";
+  // Bei Arbeitslosenquote / Jobless Claims ist niedriger = besser (grün)
+  const lowerIsBetter = /unemployment|jobless|claims/i.test(ev.title || "");
+  const isBetter = lowerIsBetter ? act < ref : act > ref;
+  return isBetter ? "good" : "bad";
 }
 
 async function loadMarketInfo() {
@@ -1050,7 +1072,7 @@ async function loadMarketInfo() {
       state.marketInfo = data;
       renderMarketInfoBlock();
     }
-  } catch (err) {
+  } catch {
     if (el.infoHeaderSummary) {
       el.infoHeaderSummary.innerHTML = `<span class="info-header-title">📅 Makro &amp; Info</span><span class="muted-sm">Kalender nicht erreichbar</span>`;
     }
@@ -1064,23 +1086,23 @@ function renderMarketInfoBlock() {
 
   const events = Array.isArray(info.events) ? info.events : [];
   const now = Date.now();
+  const todayKey = getLocalDayKey(new Date(now));
   const upcoming = events.filter((ev) => (Date.parse(ev.date) || 0) >= now - 15 * 60_000);
   const nextEv = upcoming[0] || null;
   const thisUrl = info.links?.thisWeek || "https://www.forexfactory.com/calendar?week=this";
   const nextUrl = info.links?.nextWeek || "https://www.forexfactory.com/calendar?week=next";
 
-  const nextChipHtml = nextEv
-    ? `<a href="${escapeHtml(nextEv.url)}" target="_blank" rel="noopener noreferrer" class="info-next-event" title="Auf ForexFactory öffnen">
-         <span class="ff-impact-dot" aria-hidden="true"></span>
-         <span>USD · ${escapeHtml(formatFfEventDate(nextEv.date))} · ${escapeHtml(nextEv.title)}</span>
-       </a>`
-    : `<span class="pill pill-muted">Keine weiteren roten USD-Termine diese Woche</span>`;
+  let nextTextHtml = `<span class="muted-sm">Keine anstehenden USD-Termine</span>`;
+  if (nextEv) {
+    const nd = new Date(Date.parse(nextEv.date));
+    const wd = WEEKDAY_2CHAR[nd.getDay()] || "";
+    nextTextHtml = `<a href="${escapeHtml(nextEv.url)}" target="_blank" rel="noopener noreferrer" class="info-next-link" title="Auf ForexFactory öffnen">Nächster: ${wd} ${formatFfTimeOnly(nd)} · ${escapeHtml(nextEv.title)} ↗</a>`;
+  }
 
   el.infoHeaderSummary.innerHTML = `
     <div class="info-header-left">
       <span class="info-header-title">📅 Makro &amp; Info</span>
-      <span class="pill pill-bear">USD High (${events.length})</span>
-      ${nextChipHtml}
+      ${nextTextHtml}
     </div>
     <div class="info-header-links">
       <a href="${escapeHtml(thisUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Diese Woche ↗</a>
@@ -1089,49 +1111,69 @@ function renderMarketInfoBlock() {
   `;
 
   if (events.length === 0) {
-    el.infoBody.innerHTML = `
-      <div class="muted-sm">Aktuell keine roten USD-High-Impact-Termine im Feed.</div>
-      <div class="info-footer-note">
-        <span>Quelle: ForexFactory</span>
-        <a href="${escapeHtml(nextUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Nächste Woche auf ForexFactory prüfen ↗</a>
-      </div>
-    `;
+    el.infoBody.innerHTML = `<div class="muted-sm">Aktuell keine USD High-Impact-Termine im Kalender.</div>`;
     return;
   }
 
-  const rowsHtml = events
-    .map((ev) => {
-      const evMs = Date.parse(ev.date) || 0;
-      const isPast = evMs > 0 && evMs < now - 15 * 60_000;
-      const fStr = ev.forecast ? `<span>Prog: <strong>${escapeHtml(ev.forecast)}</strong></span>` : "";
-      const pStr = ev.previous ? `<span>Vorh: <strong>${escapeHtml(ev.previous)}</strong></span>` : "";
-      const weekTag = ev.week === "next" ? `<span class="pill pill-accent">Nächste W.</span>` : "";
+  // Nach lokalem Tag gruppieren (Collapse pro Tag, nur heutiger Tag default offen)
+  const dayGroups = new Map();
+  for (const ev of events) {
+    const ms = Date.parse(ev.date);
+    if (!Number.isFinite(ms)) continue;
+    const d = new Date(ms);
+    const key = getLocalDayKey(d);
+    if (!dayGroups.has(key)) {
+      dayGroups.set(key, { key, dateObj: d, label: formatFfDayLabel(d), items: [] });
+    }
+    dayGroups.get(key).items.push({ ...ev, ms, dateObj: d });
+  }
+
+  const groupsHtml = Array.from(dayGroups.values())
+    .map((grp) => {
+      const isToday = grp.key === todayKey;
+      const isPastDay = grp.key < todayKey;
+      const firstTime = formatFfTimeOnly(grp.items[0].dateObj);
+
+      const rowsHtml = grp.items
+        .map((ev) => {
+          const isPast = ev.ms < now - 15 * 60_000;
+          const actCls = evaluateFfActualClass(ev);
+          const aStr = ev.actual
+            ? `<span>Erg: <span class="ff-actual ${actCls}">${escapeHtml(ev.actual)}</span></span>`
+            : "";
+          const fStr = ev.forecast ? `<span>Prog: <strong>${escapeHtml(ev.forecast)}</strong></span>` : "";
+          const pStr = ev.previous ? `<span>Vorh: <strong>${escapeHtml(ev.previous)}</strong></span>` : "";
+          return `
+            <div class="ff-event-row ${isPast ? "past" : ""}">
+              <div class="ff-event-main">
+                <span class="ff-event-time">${formatFfTimeOnly(ev.dateObj)}</span>
+                <a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener noreferrer" class="ff-event-title">${escapeHtml(ev.title)} ↗</a>
+              </div>
+              <div class="ff-event-vals">
+                ${aStr}${fStr}${pStr}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
       return `
-        <div class="ff-event-row ${isPast ? "past" : ""}">
-          <div class="ff-event-main">
-            <span class="ff-impact-dot" title="High Impact (Rot)" aria-hidden="true"></span>
-            <span class="ff-event-time">${escapeHtml(formatFfEventDate(ev.date))}</span>
-            <a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener noreferrer" class="ff-event-title">${escapeHtml(ev.title)} ↗</a>
-            ${weekTag}
-          </div>
-          <div class="ff-event-vals">
-            ${fStr}${pStr}
-          </div>
-        </div>
+        <details class="ff-day-group ${isPastDay ? "past-day" : ""}" ${isToday ? "open" : ""}>
+          <summary class="ff-day-summary">
+            <span class="ff-day-left">
+              <span class="mt5-sym-caret" aria-hidden="true">▾</span>
+              <span>${escapeHtml(grp.label)}</span>
+              ${isToday ? `<span class="pill pill-accent">Heute</span>` : ""}
+            </span>
+            <span class="muted-sm">${grp.items.length} ${grp.items.length === 1 ? "Termin" : "Termine"} · ab ${firstTime}</span>
+          </summary>
+          <div class="ff-day-events">${rowsHtml}</div>
+        </details>
       `;
     })
     .join("");
 
-  const nextWeekHint = !info.nextWeekFeedAvailable
-    ? `<span>Nächste Woche wird im öffentlichen Feed erst am Wochenende freigeschaltet → <a href="${escapeHtml(nextUrl)}" target="_blank" rel="noopener noreferrer" class="info-ext-link">Direkt auf ForexFactory ansehen ↗</a></span>`
-    : `<span>Aktuelle &amp; nächste Woche aktiv (Quelle: ForexFactory)</span>`;
-
-  el.infoBody.innerHTML = `
-    ${rowsHtml}
-    <div class="info-footer-note">
-      ${nextWeekHint}
-    </div>
-  `;
+  el.infoBody.innerHTML = groupsHtml;
 }
 
 async function syncMt5State() {
@@ -4047,7 +4089,7 @@ function updateEwChartOverlays() {
         state.ewPriceLines.push(
           state.ewCandleSeries.createPriceLine({
             price: Number(o.price),
-            color: "#c084fc",
+            color: "#94a3b8",
             lineWidth: 1,
             lineStyle: LWC.LineStyle.Dotted,
             axisLabelVisible: true,
