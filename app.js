@@ -843,7 +843,7 @@ function updateAnalyzeButtonState() {
     btn.classList.toggle("active", btn.getAttribute("data-ai-depth") === state.aiDepth);
   });
 
-  const depthPrefix = state.aiDepth === "deep" ? "🧠 Tief" : "⚡";
+  const depthPrefix = state.aiDepth === "deep" ? "🧠" : "⚡";
   const busy = state.isAnalyzing || state.isShortcutRunning;
   // Symbol-Wechsler während laufender Analyse sperren & Stop-Button einblenden
   if (el.symbolSwitcherBtn) {

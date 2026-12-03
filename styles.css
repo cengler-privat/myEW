@@ -3197,3 +3197,36 @@ kbd {
   padding-left: 18px;
   padding-right: 20px;
 }
+
+/* Tooltips in der Sticky-Aktionsleiste nach unten (rechtsbündig bei Meta-Controls) */
+.sticky-action-row .has-tooltip::after {
+  bottom: auto;
+  top: calc(100% + 9px);
+  transform: translateX(-50%) translateY(-4px);
+  z-index: 300;
+}
+
+.sticky-action-row .has-tooltip:hover::after,
+.sticky-action-row .has-tooltip:focus-visible::after {
+  transform: translateX(-50%) translateY(0);
+}
+
+.sticky-action-row .action-bar-meta .has-tooltip::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-4px);
+}
+
+.sticky-action-row .action-bar-meta .has-tooltip:hover::after,
+.sticky-action-row .action-bar-meta .has-tooltip:focus-visible::after {
+  transform: translateY(0);
+}
+
+/* Kursbox & Infobereich im Analyse-Block sauber links/oben ausrichten */
+.result-header-compact {
+  align-items: flex-start;
+}
+
+.result-header-compact .result-price-box {
+  text-align: left;
+}
