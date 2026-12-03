@@ -1200,15 +1200,26 @@ function renderMt5PositionsBar() {
   const allPositions = Array.isArray(mt.positions) ? mt.positions : [];
   const allOrders = Array.isArray(mt.orders) ? mt.orders : [];
 
-  // 1. Header Zeile 1: Equity, Margin Level, Freies Kapital (farbig), Anzahl Positionen
+  // 1. Header Zeile 1: Equity, Margin Level (4-stufig), Freies Kapital, Summe Swaps, Anzahl Positionen
   const ml = Number(acc.marginLevel);
-  const mlClass = !Number.isFinite(ml) || ml === 0 ? "" : ml >= 200 ? "ok" : ml >= 120 ? "warn" : "danger";
+  const mlClass =
+    !Number.isFinite(ml) || ml <= 0
+      ? ""
+      : ml < 100
+      ? "danger"
+      : ml < 120
+      ? "warn-orange"
+      : ml < 150
+      ? "warn-yellow"
+      : "ok";
   const mlText = Number.isFinite(ml) && ml > 0 ? `${ml.toFixed(1).replace(".", ",")}%` : "—";
 
   const fm = Number(acc.freeMargin);
   const fmClass = !Number.isFinite(fm) ? "" : fm > 0 ? "ok" : "danger";
   const eq = Number(acc.equity);
   const eqClass = !Number.isFinite(eq) ? "" : eq > 0 ? "" : "danger";
+  const totalAllSwaps = allPositions.reduce((s, p) => s + Number(p.swap || 0), 0);
+  const totalSwapClass = totalAllSwaps >= 0 ? "ok" : "danger";
   const ageStr = mt.updatedAt ? formatTimeHms(mt.updatedAt) : "";
 
   // 2. Header Zeile 2: Short/Long Ratio für Silber (XAGUSD) inkl. Summe Short, Summe Long & @0 Break-Even
@@ -1234,6 +1245,7 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Equity</span><strong class="mt5-kpi-val ${eqClass}">${escapeHtml(formatMoney(eq, curr))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Margin</span><strong class="mt5-kpi-val ${mlClass}">${escapeHtml(mlText)}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Frei</span><strong class="mt5-kpi-val ${fmClass}">${escapeHtml(formatMoney(fm, curr))}</strong></span>
+      <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       ${ageStr ? `<span class="mt5-sync-age">MT5 ${escapeHtml(ageStr)}</span>` : ""}
     </div>
@@ -1290,6 +1302,7 @@ function renderMt5PositionsBar() {
         })
         .join("");
 
+      const symSwapCls = stats.totalSwap >= 0 ? "pos" : "neg";
       return `
         <details class="mt5-sym-group" data-mt5-sym="${escapeHtml(sym)}" ${isOpen ? "open" : ""}>
           <summary class="mt5-sym-summary">
@@ -1302,7 +1315,8 @@ function renderMt5PositionsBar() {
             </span>
             <span class="mt5-sym-summary-right">
               ${renderBreakEvenBadge(stats)}
-              <span class="mt5-pnl ${netCls}">${escapeHtml(formatMoney(stats.totalNet, curr, true))}</span>
+              <span class="mt5-kpi-label">Swap</span>
+              <span class="mt5-pnl ${symSwapCls}">${escapeHtml(formatMoney(stats.totalSwap, curr, true))}</span>
             </span>
           </summary>
           <div class="mt5-pos-table-wrap">

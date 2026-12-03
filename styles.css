@@ -3331,6 +3331,8 @@ kbd {
 }
 
 .mt5-kpi-val.ok { color: var(--bull); }
+.mt5-kpi-val.warn-yellow { color: #facc15; }
+.mt5-kpi-val.warn-orange { color: #fb923c; }
 .mt5-kpi-val.warn { color: var(--gold); }
 .mt5-kpi-val.danger { color: var(--bear); }
 
