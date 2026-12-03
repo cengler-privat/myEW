@@ -3990,39 +3990,53 @@ function updateEwChartOverlays() {
     const barStep = bars.length > 1 ? Math.max(60, bars[1].time - bars[0].time) : 3600;
     const maxSnapDist = barStep * 6;
 
-    const findBestBarIndex = (wp) => {
+    const findBestBarIndex = (wp, isLastPoint = false) => {
+      let centerIdx = -1;
       if (Number.isFinite(wp.ts) && wp.ts >= minT - maxSnapDist && wp.ts <= maxT + maxSnapDist) {
-        let bestIdx = -1;
         let bestDiff = Infinity;
         for (let i = 0; i < bars.length; i++) {
           const diff = Math.abs(bars[i].time - wp.ts);
           if (diff < bestDiff) {
             bestDiff = diff;
-            bestIdx = i;
+            centerIdx = i;
           }
         }
-        if (bestIdx !== -1) return bestIdx;
       }
-      // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises
-      let bestByPrice = -1;
-      let bestPriceDiff = Infinity;
-      for (let i = 0; i < bars.length; i++) {
-        const ref = wp.type === "high" ? bars[i].high : bars[i].low;
-        const diff = Math.abs(ref - wp.price);
-        if (diff < bestPriceDiff) {
-          bestPriceDiff = diff;
-          bestByPrice = i;
+      if (centerIdx === -1) {
+        // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises
+        let bestPriceDiff = Infinity;
+        for (let i = 0; i < bars.length; i++) {
+          const ref = wp.type === "high" ? bars[i].high : bars[i].low;
+          const diff = Math.abs(ref - wp.price);
+          if (diff < bestPriceDiff) {
+            bestPriceDiff = diff;
+            centerIdx = i;
+          }
+        }
+        const maxPriceTolerance = Math.max(0.0005, wp.price * 0.015);
+        if (centerIdx === -1 || bestPriceDiff > maxPriceTolerance) return -1;
+      }
+
+      // Lokales Extremum-Snap: im Fenster um centerIdx immer exakt die höchste (high) bzw. tiefste (low) Kerze treffen
+      const from = Math.max(0, centerIdx - 4);
+      const to = isLastPoint ? bars.length - 1 : Math.min(bars.length - 1, centerIdx + 4);
+      let extIdx = centerIdx;
+      for (let i = from; i <= to; i++) {
+        if (wp.type === "high") {
+          if (bars[i].high > bars[extIdx].high) extIdx = i;
+        } else {
+          if (bars[i].low < bars[extIdx].low) extIdx = i;
         }
       }
-      const maxPriceTolerance = Math.max(0.0005, wp.price * 0.015);
-      return bestByPrice !== -1 && bestPriceDiff <= maxPriceTolerance ? bestByPrice : -1;
+      return extIdx;
     };
 
     // Kollisionen verhindern: kein Punkt darf einen früheren Punkt auf derselben Kerze überschreiben!
     const usedBarIndices = new Set();
     const sortedPoints = [];
-    for (const wp of count.wavePoints) {
-      let idx = findBestBarIndex(wp);
+    for (let wi = 0; wi < count.wavePoints.length; wi++) {
+      const wp = count.wavePoints[wi];
+      let idx = findBestBarIndex(wp, wi === count.wavePoints.length - 1);
       if (idx === -1) continue;
       while (usedBarIndices.has(idx) && idx + 1 < bars.length) {
         idx++;
