@@ -49,6 +49,15 @@ EW_PWA_URL="${EW_PWA_URL:-}"
 EW_USE_CONTEXT="${EW_USE_CONTEXT:-1}"
 EW_NOTE="${EW_NOTE:-TradingView Desktop Dual-Chart (15m + 1h inkl. Croc 3.0 Lochstreifen)}"
 
+# Multi-Asset Symbol ermitteln: 1. CLI-Arg -> 2. stdin (aus Kurzbefehle.app) -> 3. Env EW_SYMBOL -> 4. XAGUSD
+RAW_SYMBOL="${1:-}"
+if [[ -z "$RAW_SYMBOL" && ! -t 0 ]]; then
+  IFS= read -r RAW_SYMBOL || true
+fi
+RAW_SYMBOL="${RAW_SYMBOL:-${EW_SYMBOL:-XAGUSD}}"
+EW_SYMBOL="$(printf '%s' "$RAW_SYMBOL" | tr '[:lower:]' '[:upper:]' | tr -d '/' | sed 's/[^A-Z0-9._:-]//g' | cut -c1-24)"
+EW_SYMBOL="${EW_SYMBOL:-XAGUSD}"
+
 # Koordinaten für DELL S3423DWC (3440x1440) oberhalb des Built-in Displays
 EW_RECT_15M="${EW_RECT_15M:-725,-1325,665,1285}"
 EW_RECT_1H="${EW_RECT_1H:-1390,-1325,665,1285}"
@@ -145,13 +154,13 @@ fi
 # ---------------------------------------------------------------------------
 # 4. JSON-Payload erzeugen (Base64 + Metadaten + optional previousContext)
 # ---------------------------------------------------------------------------
-python3 - "$JPG_15M" "$THUMB_15M" "$JPG_1H" "$THUMB_1H" "$HIST_JSON" "$PAYLOAD_JSON" "$EW_NOTE" <<'PY'
+python3 - "$JPG_15M" "$THUMB_15M" "$JPG_1H" "$THUMB_1H" "$HIST_JSON" "$PAYLOAD_JSON" "$EW_NOTE" "$EW_SYMBOL" <<'PY'
 import base64
 import json
 import os
 import sys
 
-jpg_15m, thumb_15m, jpg_1h, thumb_1h, hist_path, out_path, note = sys.argv[1:8]
+jpg_15m, thumb_15m, jpg_1h, thumb_1h, hist_path, out_path, note, symbol = sys.argv[1:9]
 
 def b64_file(path):
     with open(path, "rb") as f:
@@ -164,28 +173,34 @@ if hist_path and os.path.isfile(hist_path):
             hist = json.load(f)
         items = hist.get("items") if isinstance(hist, dict) else None
         if isinstance(items, list) and len(items) > 0:
-            latest = items[0]
-            analysis = latest.get("analysis") or {}
-            counts = analysis.get("counts") or []
-            primary = counts[0] if counts else {}
-            previous_context = {
-                "previousTimestamp": latest.get("createdAt"),
-                "detectedPrice": analysis.get("detectedPrice"),
-                "marketBias": analysis.get("marketBias"),
-                "primaryWavePhase": primary.get("wavePhase", ""),
-                "primaryProbability": primary.get("probability"),
-                "primaryInvalidation": primary.get("invalidation"),
-                "contextUpdate": analysis.get("contextUpdate") or analysis.get("summary") or "",
-            }
+            matching = [
+                it for it in items
+                if str(it.get("symbol") or "XAGUSD").upper().replace("/", "") == symbol
+            ]
+            if matching:
+                latest = matching[0]
+                analysis = latest.get("analysis") or {}
+                counts = analysis.get("counts") or []
+                primary = counts[0] if counts else {}
+                previous_context = {
+                    "previousTimestamp": latest.get("createdAt"),
+                    "detectedPrice": analysis.get("detectedPrice"),
+                    "marketBias": analysis.get("marketBias"),
+                    "primaryWavePhase": primary.get("wavePhase", ""),
+                    "primaryProbability": primary.get("probability"),
+                    "primaryInvalidation": primary.get("invalidation"),
+                    "contextUpdate": analysis.get("contextUpdate") or analysis.get("summary") or "",
+                }
     except Exception:
         previous_context = None
 
 payload = {
+    "symbol": symbol,
     "images": [
         {
             "mimeType": "image/jpeg",
             "timeframe": "15m",
-            "title": "XAGUSD 15m · Croc 3.0 Lochstreifen & Preisachse",
+            "title": f"{symbol} 15m · Croc 3.0 Lochstreifen & Preisachse",
             "label": "15m",
             "data": b64_file(jpg_15m),
             "thumbnail": "data:image/jpeg;base64," + b64_file(thumb_15m),
@@ -193,7 +208,7 @@ payload = {
         {
             "mimeType": "image/jpeg",
             "timeframe": "1h",
-            "title": "XAGUSD 1h · Croc 3.0 Lochstreifen & Preisachse",
+            "title": f"{symbol} 1h · Croc 3.0 Lochstreifen & Preisachse",
             "label": "1h",
             "data": b64_file(jpg_1h),
             "thumbnail": "data:image/jpeg;base64," + b64_file(thumb_1h),
@@ -234,6 +249,6 @@ else
   TARGET_URL="${EW_PWA_URL}/"
 fi
 
-echo "[Silber EW] Analyse erfolgreich gespeichert (${ENTRY_ID:-OK}). Öffne PWA: $TARGET_URL"
-notify "Silber EW & Fibo Pilot" "15m + 1h XAGUSD-Analyse fertig! Öffne PWA…"
+echo "[EW Pilot · $EW_SYMBOL] Analyse erfolgreich gespeichert (${ENTRY_ID:-OK}). Öffne PWA: $TARGET_URL"
+notify "EW & Fibo Pilot · $EW_SYMBOL" "15m + 1h ${EW_SYMBOL}-Analyse fertig! Öffne PWA…"
 open "$TARGET_URL"

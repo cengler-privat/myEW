@@ -2319,9 +2319,10 @@ function wireEventListeners() {
       openSettingsModal();
       return;
     }
-    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+    const sym = state.activeSymbol || "XAGUSD";
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(sym)}`;
     window.location.href = url;
-    showToast(`Starte macOS Kurzbefehl „${name}“…`, "info");
+    showToast(`Starte macOS Kurzbefehl „${name}“ (${sym})…`, "info");
   });
 
   // Angehängten Chart direkt im skalierbaren Popup öffnen
