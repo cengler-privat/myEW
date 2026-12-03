@@ -180,9 +180,12 @@ kbd {
   padding: 1.5px;
   border-radius: 999px;
   background: conic-gradient(
-    from 0deg,
-    var(--accent) var(--tick-angle),
-    rgba(51, 69, 99, 0.5) 0deg
+    from var(--tick-angle),
+    rgba(51, 69, 99, 0.35) 0deg 295deg,
+    rgba(56, 189, 248, 0.25) 315deg,
+    var(--accent) 348deg,
+    #e0f2fe 356deg,
+    rgba(51, 69, 99, 0.35) 360deg
   );
   animation: live-ring-sweep 8s linear infinite;
 }
@@ -3293,9 +3296,12 @@ kbd {
   border: none;
   border-radius: 999px;
   background: conic-gradient(
-    from 0deg,
-    var(--accent) var(--tick-angle),
-    rgba(51, 69, 99, 0.5) 0deg
+    from var(--tick-angle),
+    rgba(51, 69, 99, 0.35) 0deg 295deg,
+    rgba(56, 189, 248, 0.25) 315deg,
+    var(--accent) 348deg,
+    #e0f2fe 356deg,
+    rgba(51, 69, 99, 0.35) 360deg
   );
   animation: live-ring-sweep 30s linear infinite;
   cursor: pointer;
