@@ -234,14 +234,17 @@
         <section id="intakeSection" class="card action-bar-card" aria-label="Analyse-Aktionen">
           <div class="action-bar-inner">
             <div class="action-bar-buttons">
-              <button
-                type="button"
-                id="runMacShortcutBtn"
-                class="btn btn-primary action-btn desktop-only has-tooltip"
-                data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-Screenshots + 6× Live-OHLC (Hybrid)."
-              >
-                🖥 TV-Hybrid
-              </button>
+              <div id="tvShortcutRing" class="analyze-ring-wrap desktop-only">
+                <button
+                  type="button"
+                  id="runMacShortcutBtn"
+                  class="btn btn-primary action-btn has-tooltip"
+                  data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-Screenshots + 6× Live-OHLC (Hybrid)."
+                >
+                  <span id="tvShortcutSpinner" class="spinner hidden" aria-hidden="true"></span>
+                  <span id="tvShortcutLabel">🖥 TV-Hybrid</span>
+                </button>
+              </div>
               <div id="liveAnalyzeRing" class="analyze-ring-wrap">
                 <button
                   type="button"

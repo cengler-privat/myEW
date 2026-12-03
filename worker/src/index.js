@@ -41,6 +41,9 @@ const EXTENSION_RATIOS = [0.618, 1.0, 1.272, 1.618, 2.0, 2.618];
 // In-Memory-Cache pro Worker-Isolate (reduziert KV-Reads und Discovery-Calls)
 let memoryModelsCache = { fetchedAt: 0, rawList: [] };
 let memoryLastWorkingModel = { fast: null, deep: null };
+const deadModels = new Set();           // HTTP 404 (deprecated) -> im Isolate überspringen
+const quotaBlockedUntil = new Map();    // HTTP 429 (Quota) -> 10 Min Cooldown, kein unnötiger Retry
+const QUOTA_COOLDOWN_MS = 10 * 60_000;
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -304,8 +307,8 @@ function getThinkingConfigForModel(modelName, aiDepth = "fast") {
   if (!match) return null;
   const major = parseFloat(match[1]);
   if (aiDepth === "deep") {
-    if (major >= 3) return { thinkingLevel: "medium" };
-    if (major >= 2.5) return { thinkingBudget: 2048 };
+    if (major >= 3) return { thinkingLevel: "high" };
+    if (major >= 2.5) return { thinkingBudget: 4096 };
     return null;
   }
   if (major >= 3) {
@@ -457,7 +460,14 @@ async function callGeminiSingleAttempt(modelName, apiKey, contents, includeThink
 async function callGeminiWithFailover(env, contents, options = {}) {
   const aiDepth = options.aiDepth === "deep" ? "deep" : "fast";
   const lastKey = aiDepth === "deep" ? LAST_MODEL_KEY_DEEP : LAST_MODEL_KEY_FAST;
-  const models = await discoverGeminiModels(env, aiDepth);
+  const allModels = await discoverGeminiModels(env, aiDepth);
+  const nowMs = Date.now();
+  const activeModels = allModels.filter((m) => {
+    if (deadModels.has(m)) return false;
+    const blockedUntil = quotaBlockedUntil.get(m) || 0;
+    return blockedUntil <= nowMs;
+  });
+  const models = activeModels.length > 0 ? activeModels : allModels.filter((m) => !deadModels.has(m));
   const errors = [];
   const attempts = [];
 
@@ -553,7 +563,15 @@ async function callGeminiWithFailover(env, contents, options = {}) {
       });
 
       // Failover bei 404 (deprecated), 429 (Rate Limit), 503 (High Demand) oder 5xx
-      if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
+      if (res.status === 404) {
+        deadModels.add(modelName);
+        continue;
+      }
+      if (res.status === 429) {
+        quotaBlockedUntil.set(modelName, Date.now() + QUOTA_COOLDOWN_MS);
+        continue;
+      }
+      if ([500, 502, 503, 504].includes(res.status)) {
         continue;
       }
 

@@ -2980,15 +2980,17 @@ kbd {
 }
 
 .sticky-chrome .topbar {
-  position: static;
+  position: relative;
   top: auto;
+  z-index: 60;
   margin-bottom: 8px;
   background: #111827;
 }
 
 .sticky-chrome .sticky-zoom-bar {
-  position: static;
+  position: relative;
   top: auto;
+  z-index: 50;
   margin-bottom: 0;
   background: #111827;
 }

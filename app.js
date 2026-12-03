@@ -81,6 +81,10 @@ const state = {
   history: [],
   activeEntryId: null,
   isAnalyzing: false,
+  isShortcutRunning: false,
+  shortcutStartedAt: 0,
+  shortcutPollTimerId: null,
+  shortcutBaselineEntryId: null,
   analyzeAbortController: null,
   analyzeStartedAt: 0,
   analyzeElapsedTimerId: null,
@@ -138,7 +142,10 @@ const el = {
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
   intakeSection: document.getElementById("intakeSection"),
+  tvShortcutRing: document.getElementById("tvShortcutRing"),
   runMacShortcutBtn: document.getElementById("runMacShortcutBtn"),
+  tvShortcutSpinner: document.getElementById("tvShortcutSpinner"),
+  tvShortcutLabel: document.getElementById("tvShortcutLabel"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
   contextTooltipWrap: document.getElementById("contextTooltipWrap"),
   contextPreviewText: document.getElementById("contextPreviewText"),
@@ -701,7 +708,7 @@ function startAnalyzeStopwatch() {
   stopAnalyzeStopwatch();
   state.analyzeStartedAt = Date.now();
   state.analyzeElapsedTimerId = setInterval(() => {
-    if (state.isAnalyzing) {
+    if (state.isAnalyzing || state.isShortcutRunning) {
       updateAnalyzeButtonState();
     }
   }, 1000);
@@ -736,18 +743,40 @@ function updateAnalyzeButtonState() {
   });
 
   const depthPrefix = state.aiDepth === "deep" ? "🧠 Tief" : "⚡";
+  const busy = state.isAnalyzing || state.isShortcutRunning;
   // Symbol-Wechsler während laufender Analyse sperren & Stop-Button einblenden
   if (el.symbolSwitcherBtn) {
-    el.symbolSwitcherBtn.disabled = state.isAnalyzing;
-    if (state.isAnalyzing) closeSymbolDropdown();
+    el.symbolSwitcherBtn.disabled = busy;
+    if (busy) closeSymbolDropdown();
   }
   if (el.stopAnalyzeBtn) {
-    el.stopAnalyzeBtn.classList.toggle("hidden", !state.isAnalyzing);
+    el.stopAnalyzeBtn.classList.toggle("hidden", !busy);
+  }
+
+  // TV-Hybrid Shortcut Status (mit Conic-Ring, Spinner & Stoppuhr)
+  if (el.tvShortcutRing) {
+    el.tvShortcutRing.classList.toggle("is-running", state.isShortcutRunning);
+  }
+  if (el.runMacShortcutBtn) {
+    el.runMacShortcutBtn.disabled = !configured || busy;
+  }
+  if (el.tvShortcutSpinner) {
+    el.tvShortcutSpinner.classList.toggle("hidden", !state.isShortcutRunning);
+  }
+  if (el.tvShortcutLabel) {
+    if (state.isShortcutRunning) {
+      const elapsed = state.shortcutStartedAt
+        ? ` · ${formatElapsedMs(Date.now() - state.shortcutStartedAt)}`
+        : "";
+      el.tvShortcutLabel.textContent = `TV-Hybrid läuft${elapsed}`;
+    } else {
+      el.tvShortcutLabel.textContent = "🖥 TV-Hybrid";
+    }
   }
 
   // 1-Klick Live-Analyse (mit Conic-Gradient-Ring während Laufzeit)
   el.liveAnalyzeRing.classList.toggle("is-running", state.isAnalyzing);
-  el.liveAnalyzeBtn.disabled = !configured || state.isAnalyzing;
+  el.liveAnalyzeBtn.disabled = !configured || busy;
   el.liveAnalyzeSpinner.classList.toggle("hidden", !state.isAnalyzing);
   if (state.isAnalyzing) {
     const elapsed = state.analyzeStartedAt
@@ -1379,7 +1408,68 @@ function updateContextPreview() {
   }
 }
 
+function stopShortcutWatch(showCancelToast = false) {
+  if (state.shortcutPollTimerId) {
+    clearInterval(state.shortcutPollTimerId);
+    state.shortcutPollTimerId = null;
+  }
+  state.isShortcutRunning = false;
+  state.shortcutStartedAt = 0;
+  state.shortcutBaselineEntryId = null;
+  if (!state.isAnalyzing) {
+    stopAnalyzeStopwatch();
+  }
+  updateAnalyzeButtonState();
+  if (showCancelToast) {
+    showToast("Warten auf TV-Hybrid beendet.", "info");
+  }
+}
+
+function startShortcutWatch() {
+  stopShortcutWatch(false);
+  state.isShortcutRunning = true;
+  state.shortcutStartedAt = Date.now();
+  state.shortcutBaselineEntryId = state.history[0]?.id || null;
+  startAnalyzeStopwatch();
+  updateAnalyzeButtonState();
+
+  state.shortcutPollTimerId = setInterval(async () => {
+    if (!state.isShortcutRunning) return;
+    // Sicherheits-Timeout nach 75 Sekunden
+    if (Date.now() - state.shortcutStartedAt > 75_000) {
+      stopShortcutWatch(false);
+      showToast("TV-Hybrid Timeout – bitte Verlauf synchronisieren.", "info");
+      return;
+    }
+    try {
+      const data = await apiFetch("/history", { method: "GET" });
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const newest = items[0];
+      if (
+        newest &&
+        newest.id !== state.shortcutBaselineEntryId &&
+        Date.parse(newest.createdAt || "") >= state.shortcutStartedAt - 15_000
+      ) {
+        stopShortcutWatch(false);
+        state.history = items;
+        const entrySym = sanitizeSymbol(newest.symbol || "XAGUSD");
+        if (entrySym !== state.activeSymbol) {
+          selectSymbol(entrySym, { skipHistorySelect: true });
+        }
+        selectEntry(newest.id);
+        showToast(`TV-Hybrid Analyse (${entrySym}) fertig!`, "ok");
+      }
+    } catch {
+      // Polling-Fehler stillschweigend ignorieren
+    }
+  }, 3_000);
+}
+
 function abortCurrentAnalysis() {
+  if (state.isShortcutRunning) {
+    stopShortcutWatch(true);
+    return;
+  }
   if (!state.isAnalyzing || !state.analyzeAbortController) return;
   state.analyzeAbortController.abort();
 }
@@ -2273,7 +2363,7 @@ function wireEventListeners() {
     }
   });
 
-  // macOS Kurzbefehl direkt über shortcuts:// URL-Scheme starten
+  // macOS Kurzbefehl direkt über shortcuts:// URL-Scheme starten + Live-Fortschritt & Auto-Sync
   el.runMacShortcutBtn.addEventListener("click", () => {
     const name = String(state.macShortcutName || "").trim();
     if (!name) {
@@ -2282,9 +2372,10 @@ function wireEventListeners() {
       return;
     }
     const sym = state.activeSymbol || "XAGUSD";
+    startShortcutWatch();
     const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(sym)}`;
     window.location.href = url;
-    showToast(`Starte macOS Kurzbefehl „${name}“ (${sym})…`, "info");
+    showToast(`Starte TV-Hybrid (${sym}) – warte auf Screenshots & Analyse…`, "info");
   });
 
   // Screenshot-Chips direkt in den Analyse-Badges -> Lightbox öffnen
