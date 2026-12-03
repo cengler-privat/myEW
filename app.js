@@ -72,6 +72,7 @@ const state = {
   ewChart: null,
   ewCandleSeries: null,
   ewWaveLineSeries: null,
+  ewProjectionSeries: null,
   ewEma20Series: null,
   ewEma50Series: null,
   ewPriceLines: [],
@@ -3713,6 +3714,15 @@ function ensureEwChart() {
     crosshairMarkerVisible: false,
   });
 
+  const projectionSeries = chart.addLineSeries({
+    color: "rgba(56, 189, 248, 0.65)",
+    lineWidth: 2,
+    lineStyle: LWC.LineStyle.Dotted,
+    priceLineVisible: false,
+    lastValueVisible: false,
+    crosshairMarkerVisible: false,
+  });
+
   const ema20Series = chart.addLineSeries({
     color: "#38bdf8",
     lineWidth: 1.5,
@@ -3732,6 +3742,7 @@ function ensureEwChart() {
   state.ewChart = chart;
   state.ewCandleSeries = candleSeries;
   state.ewWaveLineSeries = waveLineSeries;
+  state.ewProjectionSeries = projectionSeries;
   state.ewEma20Series = ema20Series;
   state.ewEma50Series = ema50Series;
 
@@ -3854,6 +3865,14 @@ function updateEwChartOverlays() {
   }
   if (state.ewWaveLineSeries) {
     state.ewWaveLineSeries.setData([]);
+  }
+  if (state.ewProjectionSeries) {
+    state.ewProjectionSeries.setData([]);
+    try {
+      state.ewProjectionSeries.setMarkers([]);
+    } catch {
+      // ignore
+    }
   }
 
   const entry = getActiveContextSourceEntry();
@@ -4039,6 +4058,84 @@ function updateEwChartOverlays() {
         state.ewWaveLineSeries.setData(
           sortedPoints.map((pt) => ({ time: pt.time, value: pt.value }))
         );
+      }
+
+      // 4b. Zukunfts-Projektion bei unfertigen Wellen (feine Punkte zum typischen Ziel)
+      if (state.ewProjectionSeries && sortedPoints.length >= 2) {
+        const lastPt = sortedPoints[sortedPoints.length - 1];
+        const prevPt = sortedPoints[sortedPoints.length - 2];
+        const cleanLbl = String(lastPt.label || "").trim();
+        const core = cleanLbl.replace(/[()[\]{}]/g, "").toLowerCase();
+        const isParens = cleanLbl.startsWith("(") && cleanLbl.endsWith(")");
+        const wrap = (s) => (isParens ? `(${s})` : s);
+
+        const nextLabelMap = {
+          "1": "2", i: "ii",
+          "2": "3", ii: "iii",
+          "3": "4", iii: "iv",
+          "4": "5", iv: "v",
+          a: "b", b: "c",
+          w: "x", x: "y",
+        };
+        const rawNext = nextLabelMap[core] || null;
+        if (rawNext) {
+          const isUpper = cleanLbl.replace(/[()]/g, "") === cleanLbl.replace(/[()]/g, "").toUpperCase() && /[A-Z]/.test(cleanLbl);
+          const nextLabel = `${wrap(isUpper ? rawNext.toUpperCase() : rawNext)}?`;
+          const expectUp = lastPt.type === "low";
+
+          // Passendes Ziel in erwarteter Richtung finden (1. Targets, 2. typisches Fibo-Level)
+          let projPrice = null;
+          const validTargets = (count.targets || [])
+            .map((t) => Number(t?.price))
+            .filter((p) => Number.isFinite(p) && p > 0 && (expectUp ? p > lastPt.value : p < lastPt.value));
+          if (validTargets.length > 0) {
+            projPrice = validTargets[0];
+          } else if (count.fibonacci) {
+            const isRetrace = ["2", "ii", "4", "iv", "b", "x"].includes(rawNext);
+            const preferredRatio = ["4", "iv"].includes(rawNext)
+              ? "38.2%"
+              : isRetrace
+              ? "61.8%"
+              : ["3", "iii"].includes(rawNext)
+              ? "161.8%"
+              : "100.0%";
+            const pool = isRetrace
+              ? count.fibonacci.retracements || []
+              : count.fibonacci.extensions || [];
+            const match =
+              pool.find((lv) => lv.label === preferredRatio && (expectUp ? lv.price > lastPt.value : lv.price < lastPt.value)) ||
+              pool.find((lv) => (expectUp ? lv.price > lastPt.value : lv.price < lastPt.value));
+            if (match && Number.isFinite(Number(match.price))) {
+              projPrice = Number(match.price);
+            }
+          }
+
+          if (projPrice !== null) {
+            const lastBar = bars[bars.length - 1];
+            const swingSpanSec = Math.max(barStep * 4, Math.abs(lastPt.time - prevPt.time));
+            const futureOffsetSec = Math.min(barStep * 12, Math.max(barStep * 4, Math.round(swingSpanSec * 0.75)));
+            const projTime = Math.max(lastBar.time + barStep * 3, lastPt.time + futureOffsetSec);
+
+            state.ewProjectionSeries.applyOptions({
+              color: waveColor,
+              lineStyle: LWC.LineStyle.Dotted,
+              lineWidth: 2,
+            });
+            state.ewProjectionSeries.setData([
+              { time: lastPt.time, value: lastPt.value },
+              { time: projTime, value: projPrice },
+            ]);
+            state.ewProjectionSeries.setMarkers([
+              {
+                time: projTime,
+                position: expectUp ? "aboveBar" : "belowBar",
+                color: waveColor,
+                shape: "circle",
+                text: nextLabel,
+              },
+            ]);
+          }
+        }
       }
     }
   }
