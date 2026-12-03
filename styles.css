@@ -3297,7 +3297,7 @@ kbd {
     var(--accent) var(--tick-angle),
     rgba(51, 69, 99, 0.5) 0deg
   );
-  animation: live-ring-sweep 15s linear infinite;
+  animation: live-ring-sweep 30s linear infinite;
   cursor: pointer;
   transition: filter 0.15s ease, transform 0.12s ease;
 }

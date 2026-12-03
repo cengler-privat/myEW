@@ -10,7 +10,7 @@
 
 input string InpWorkerUrl      = "https://silber-ew-fibo-pilot.cf-5a7.workers.dev/mt-state";
 input string InpAppToken       = "";       // Dein X-App-Token aus den PWA-Einstellungen
-input int    InpPingSec        = 5;        // On-Demand-Check Intervall in Sek. (0 KV-Kosten)
+input int    InpPingSec        = 30;       // On-Demand-Check Intervall in Sek. (schont Wine-UI)
 input int    InpIdleSyncSec    = 3600;     // Ruhe-Sync ohne App-Anfrage (Standard: 1x pro Stunde)
 input bool   InpIncludeAccount = true;     // Balance/Equity/PnL mitsenden (ohne Kontonummer)
 input int    InpTimeoutMs      = 8000;     // WebRequest Timeout in ms
@@ -261,8 +261,9 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   int sec = MathMax(5, InpPingSec);
    datetime now = TimeLocal();
-   bool wokeFromSleep = (g_lastTimerTick > 0 && (now - g_lastTimerTick) > 45);
+   bool wokeFromSleep = (g_lastTimerTick > 0 && (now - g_lastTimerTick) > MathMax(75, sec * 2 + 15));
    g_lastTimerTick = now;
    if(wokeFromSleep)
    {
@@ -278,7 +279,7 @@ void OnTick()
 {
    int sec = MathMax(5, InpPingSec);
    datetime now = TimeLocal();
-   if(g_lastTimerTick > 0 && (now - g_lastTimerTick) > MathMax(20, sec * 3))
+   if(g_lastTimerTick > 0 && (now - g_lastTimerTick) > MathMax(75, sec * 2 + 15))
    {
       g_lastTimerTick = now;
       EventKillTimer();

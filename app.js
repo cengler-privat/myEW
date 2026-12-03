@@ -1380,8 +1380,8 @@ function renderMarketInfoBlock() {
   el.infoBody.innerHTML = groupsHtml;
 }
 
-const MT5_ACTIVE_REFRESH_MS = 15_000;
-const MT5_FOLLOWUP_MS = 5_500;
+const MT5_ACTIVE_REFRESH_MS = 30_000;
+const MT5_FOLLOWUP_MS = 12_000;
 
 function getMt5RingDelayStyle() {
   if (!state.mt5CycleStartedAt) return "";
@@ -1670,8 +1670,8 @@ function estimateLiveMt5Account(mt) {
 
   if (!Number.isFinite(eq0) || !Number.isFinite(fm0)) return fallback;
   const snapshotMs = mt?.updatedAt ? Date.parse(mt.updatedAt) : 0;
-  // Nur hochrechnen, wenn MT5-Snapshot > 25 s alt ist (z. B. Mac im Standby oder unterwegs am Handy)
-  if (!snapshotMs || Date.now() - snapshotMs <= 25_000) return fallback;
+  // Nur hochrechnen, wenn MT5-Snapshot > 45 s alt ist (z. B. Mac im Standby oder unterwegs am Handy)
+  if (!snapshotMs || Date.now() - snapshotMs <= 45_000) return fallback;
 
   const positions = Array.isArray(mt?.positions) ? mt.positions : [];
   if (positions.length === 0) return fallback;
@@ -1805,7 +1805,7 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
-        <button type="button" class="mt5-ring-btn${document.hidden ? " paused" : ""}" data-mt5-refresh="1" style="${getMt5RingDelayStyle()}" title="Klicken für sofortiges MT5-Update (Auto-Update alle 15 s)" aria-label="MT5 aktualisieren">
+        <button type="button" class="mt5-ring-btn${document.hidden ? " paused" : ""}" data-mt5-refresh="1" style="${getMt5RingDelayStyle()}" title="Klicken für sofortiges MT5-Update (Auto-Update alle 30 s)" aria-label="MT5 aktualisieren">
           <span class="mt5-ring-inner">${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}</span>
         </button>
       </span>
@@ -5039,10 +5039,10 @@ async function fetchHeaderLivePrice() {
       }
     }
     updateEwChartOverlays();
-    // Falls MT5-Snapshot > 25 s alt (z. B. Mac im Standby / unterwegs), Equity & Marge live aus aktuellem Kurs hochrechnen
+    // Falls MT5-Snapshot > 45 s alt (z. B. Mac im Standby / unterwegs), Equity & Marge live aus aktuellem Kurs hochrechnen
     if (state.mt5Enabled && state.mt5State?.connected && state.mt5State?.updatedAt) {
       const snapAgeMs = Date.now() - Date.parse(state.mt5State.updatedAt);
-      if (snapAgeMs > 25_000) {
+      if (snapAgeMs > 45_000) {
         renderMt5PositionsBar();
       }
     }
