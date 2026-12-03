@@ -1389,26 +1389,186 @@ function calcAtr14(bars, decimals = 3) {
   return roundPrice(atr, decimals);
 }
 
-function detectSwingPivots(bars, lookback = 3, decimals = 3) {
-  const pivots = [];
-  if (!Array.isArray(bars) || bars.length < lookback * 2 + 1) return pivots;
+export function computeZigZagPivots(bars, decimals = 3, atrMultiplier = 1.15) {
+  if (!Array.isArray(bars) || bars.length < 10) return [];
+  const atr = calcAtr14(bars, decimals);
+  const lastPrice = bars[bars.length - 1].close || 1;
+  const threshold = Math.max(
+    Number.isFinite(atr) && atr > 0 ? atr * atrMultiplier : lastPrice * 0.004,
+    lastPrice * 0.0015
+  );
 
-  for (let i = lookback; i < bars.length - lookback; i++) {
-    let isHigh = true;
-    let isLow = true;
-    for (let j = i - lookback; j <= i + lookback; j++) {
-      if (j === i) continue;
-      if (bars[j].high >= bars[i].high) isHigh = false;
-      if (bars[j].low <= bars[i].low) isLow = false;
-    }
-    if (isHigh) {
-      pivots.push({ type: "H", time: bars[i].datetime, price: roundPrice(bars[i].high, decimals) });
-    }
-    if (isLow) {
-      pivots.push({ type: "L", time: bars[i].datetime, price: roundPrice(bars[i].low, decimals) });
+  // Streng alternierendes ATR-ZigZag (low <-> high)
+  let trend = 0; // 1 = up (suche Hoch), -1 = down (suche Tief)
+  let extIdx = 0;
+  let extPrice = bars[0].close;
+  const rawSwings = [];
+
+  for (let i = 1; i < bars.length; i++) {
+    const b = bars[i];
+    if (trend === 0) {
+      if (b.high - extPrice >= threshold) {
+        rawSwings.push({ type: "low", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(bars[extIdx].low, decimals) });
+        trend = 1;
+        extIdx = i;
+        extPrice = b.high;
+      } else if (extPrice - b.low >= threshold) {
+        rawSwings.push({ type: "high", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(bars[extIdx].high, decimals) });
+        trend = -1;
+        extIdx = i;
+        extPrice = b.low;
+      }
+    } else if (trend === 1) {
+      if (b.high >= extPrice) {
+        extIdx = i;
+        extPrice = b.high;
+      } else if (extPrice - b.low >= threshold) {
+        rawSwings.push({ type: "high", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(extPrice, decimals) });
+        trend = -1;
+        extIdx = i;
+        extPrice = b.low;
+      }
+    } else {
+      if (b.low <= extPrice) {
+        extIdx = i;
+        extPrice = b.low;
+      } else if (b.high - extPrice >= threshold) {
+        rawSwings.push({ type: "low", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(extPrice, decimals) });
+        trend = 1;
+        extIdx = i;
+        extPrice = b.high;
+      }
     }
   }
-  return pivots.slice(-12);
+
+  // Letzten laufenden Extrempunkt anhängen
+  if (trend === 1) {
+    rawSwings.push({ type: "high", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(extPrice, decimals) });
+  } else if (trend === -1) {
+    rawSwings.push({ type: "low", idx: extIdx, time: bars[extIdx].datetime, price: roundPrice(extPrice, decimals) });
+  }
+
+  // Sicherheits-Filter: strikt alternierend & dedupliziert nach Zeit
+  const clean = [];
+  for (const s of rawSwings) {
+    const prev = clean[clean.length - 1];
+    if (prev && prev.type === s.type) {
+      if ((s.type === "high" && s.price >= prev.price) || (s.type === "low" && s.price <= prev.price)) {
+        clean[clean.length - 1] = s;
+      }
+      continue;
+    }
+    if (prev && prev.time === s.time) continue;
+    clean.push(s);
+  }
+
+  return clean.slice(-10).map((s, i) => ({
+    id: `P${i + 1}`,
+    type: s.type,
+    time: s.time,
+    price: s.price,
+  }));
+}
+
+function normalizeEwLabelToken(rawLabel) {
+  const s = String(rawLabel || "")
+    .trim()
+    .replace(/[()[\]{}]/g, "")
+    .toLowerCase();
+  const map = {
+    "1": { group: "imp", idx: 1 }, i: { group: "imp", idx: 1 },
+    "2": { group: "imp", idx: 2 }, ii: { group: "imp", idx: 2 },
+    "3": { group: "imp", idx: 3 }, iii: { group: "imp", idx: 3 },
+    "4": { group: "imp", idx: 4 }, iv: { group: "imp", idx: 4 },
+    "5": { group: "imp", idx: 5 }, v: { group: "imp", idx: 5 },
+    a: { group: "corr", idx: 1 },
+    b: { group: "corr", idx: 2 },
+    c: { group: "corr", idx: 3 },
+    d: { group: "corr", idx: 4 },
+    e: { group: "corr", idx: 5 },
+    w: { group: "wxy", idx: 1 },
+    x: { group: "wxy", idx: 2 },
+    y: { group: "wxy", idx: 3 },
+  };
+  return map[s] || null;
+}
+
+export function validateElliottWaveCount(count, scaleKey = "standard") {
+  const issues = [];
+  const pts = Array.isArray(count?.wavePoints) ? count.wavePoints : [];
+  const tag = `[${scaleKey} #${count?.rank || "?"}]`;
+
+  if (pts.length < 3) {
+    issues.push(`${tag} Zu wenige wavePoints (${pts.length}, mindestens 3 lückenlose Swings nötig).`);
+    return issues;
+  }
+
+  // 1. Chronologie & streng alternierende low/high prüfen
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    if (Number.isFinite(prev.ts) && Number.isFinite(cur.ts) && cur.ts <= prev.ts) {
+      issues.push(`${tag} Zeitstempel nicht streng chronologisch (${prev.label}@${prev.time} -> ${cur.label}@${cur.time}).`);
+    }
+    if (prev.type === cur.type) {
+      issues.push(`${tag} Nicht alternierend: ${prev.label} (${prev.type}) gefolgt von ${cur.label} (${cur.type}).`);
+    }
+  }
+
+  // 2. Lückenlose Label-Folge prüfen (kein 1->3 ohne 2, kein A->C ohne B!)
+  const tokens = pts.map((p) => ({ pt: p, tok: normalizeEwLabelToken(p.label) }));
+  for (let i = 1; i < tokens.length; i++) {
+    const a = tokens[i - 1];
+    const b = tokens[i];
+    if (a.tok && b.tok && a.tok.group === b.tok.group) {
+      if (b.tok.idx !== a.tok.idx + 1) {
+        issues.push(`${tag} Lücke/Reihenfolge in Wellenzählung: "${a.pt.label}" -> "${b.pt.label}" (Zwischenwelle fehlt).`);
+      }
+    }
+  }
+
+  // 3. Harte EW-Impulsregeln (sofern kein Diagonal)
+  const isDiagonal = /diagon/i.test(`${count?.wavePhase || ""} ${count?.reasoning || ""}`);
+  if (!isDiagonal) {
+    const byImp = new Map();
+    for (const { pt, tok } of tokens) {
+      if (tok && tok.group === "imp" && !byImp.has(tok.idx)) {
+        byImp.set(tok.idx, pt);
+      }
+    }
+    const p1 = byImp.get(1);
+    const p2 = byImp.get(2);
+    const p3 = byImp.get(3);
+    const p4 = byImp.get(4);
+    if (p1 && p2 && p3 && p4) {
+      const isUp = p1.price > p2.price; // Aufwärtsimpuls: 1=High, 2=Low, 3=High, 4=Low
+      if (isUp && p4.price < p1.price) {
+        issues.push(`${tag} Regelverstoß: Welle 4 (${p4.price}) überlappt Welle 1 (${p1.price}) im Aufwärtsimpuls.`);
+      } else if (!isUp && p4.price > p1.price) {
+        issues.push(`${tag} Regelverstoß: Welle 4 (${p4.price}) überlappt Welle 1 (${p1.price}) im Abwärtsimpuls.`);
+      }
+    }
+  }
+
+  return issues;
+}
+
+export function validateMultiScaleAnalysis(analysis) {
+  const issues = [];
+  const scales = analysis?.scales;
+  if (scales && typeof scales === "object") {
+    for (const key of ["macro", "standard", "intraday"]) {
+      const counts = scales[key]?.counts || [];
+      for (const c of counts) {
+        issues.push(...validateElliottWaveCount(c, key));
+      }
+    }
+  } else if (Array.isArray(analysis?.counts)) {
+    for (const c of analysis.counts) {
+      issues.push(...validateElliottWaveCount(c, "standard"));
+    }
+  }
+  return issues;
 }
 
 export function computeIndicatorsForSeries(bars, decimals = 3) {
@@ -1435,6 +1595,7 @@ export function computeIndicatorsForSeries(bars, decimals = 3) {
 
   const periodHigh = roundPrice(Math.max(...bars.map((b) => b.high)), decimals);
   const periodLow = roundPrice(Math.min(...bars.map((b) => b.low)), decimals);
+  const zigZag = computeZigZagPivots(bars, decimals, 1.15);
 
   return {
     lastClose: roundPrice(last.close, decimals),
@@ -1449,7 +1610,7 @@ export function computeIndicatorsForSeries(bars, decimals = 3) {
     rsi14,
     macd,
     atr14,
-    pivots: detectSwingPivots(bars, 3, decimals),
+    pivots: zigZag,
     recentCandles: bars.slice(-28).map((b) => ({
       t: b.datetime,
       o: roundPrice(b.open, decimals),
@@ -1738,7 +1899,13 @@ Erstelle **3 in sich konsistente Zoom-Ebenen** (Top-Down von groß nach klein):
 2. **"standard" (Standard: 15m · 1h · 4h):** Mittlere Swing-Struktur (Intermediate / Minor) innerhalb der Makro-Welle.
 3. **"intraday" (Intraday / Sub-Wellen: 1m · 5m · 15m):** Feine Unterwellenzählung (Minute / Minuette / Subminuette) innerhalb der Standard-Welle mit **engen Pivots (A, B, C), enger Invalidierung & konkretem Einstiegs-Trigger**.
 
-Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%), exakte Swing-Pivots ("swingA", "swingB", "swingC") für unsere deterministische Fibonacci-Berechnung **sowie 3–6 chronologische "wavePoints"** (aus den übergebenen "detectedSwingPivots" / "last16Candles" mit exaktem Zeitstempel "time", "price", "type": "high"|"low" und kurzem Wellen-Label wie "1", "2", "3", "(iv)", "A", "B", "C" – **ohne "0"** als Startlabel) zum Einzeichnen direkt an den Chart-Kerzen!
+Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen** (Summe der Wahrscheinlichkeiten je Ebene = 100%), exakte Swing-Pivots ("swingA", "swingB", "swingC") für unsere deterministische Fibonacci-Berechnung **sowie 3–6 chronologische "wavePoints"** zum Einzeichnen direkt an den Chart-Kerzen!
+
+HARTE ELLIOTT-WELLEN- & ZIGZAG-PFLICHTREGELN (WERDEN SERVERSEITIG GEPRÜFT):
+1. **Strikte ZigZag-Quelle je Ebene:** Wähle die "wavePoints" für **"intraday"** ausschließlich aus den **15m**-ZigZag-Pivots ("detectedSwingPivots"), für **"standard"** ausschließlich aus den **1h**-ZigZag-Pivots, und für **"macro"** ausschließlich aus den **4h/1d**-ZigZag-Pivots!
+2. **Lückenlose Label-Folge:** Überspringe NIEMALS eine Zwischenwelle (kein "1" → "3" ohne "2", kein "A" → "C" ohne "B", kein "W" → "Y" ohne "X") und nutze **kein "0"** als Startlabel!
+3. **Streng alternierend & chronologisch:** Nach "low" MUSS zwingend "high" folgen (und umgekehrt), mit streng ansteigenden Zeitstempeln "time".
+4. **Impuls-Regeln:** Im regulären Impuls darf Welle 4 niemals in das Preisgebiet von Welle 1 überlappen, und Welle 3 darf niemals die kürzeste Antriebswelle sein.
 
 LIVE-MARKTDATEN (${sym}):
 ${JSON.stringify(compactSeries)}
@@ -1904,9 +2071,45 @@ async function handleAnalyzeLive(request, env) {
       [{ role: "user", parts }],
       { aiDepth }
     );
+    let parsedJson = extractJsonObject(rawText);
+    let analysis = normalizeMultiScaleAnalysis(parsedJson, liveSnapshot);
+
+    // Deterministische EW-Regelprüfung + automatische 1-Pass Self-Correction bei Verstößen
+    let ewIssues = validateMultiScaleAnalysis(analysis);
+    let autoCorrected = false;
+    if (ewIssues.length > 0) {
+      try {
+        const fixPrompt = `Dein vorheriges Elliott-Wellen-JSON hat folgende harte Regelverstöße:\n- ${ewIssues
+          .slice(0, 12)
+          .join("\n- ")}\n\nKorrigiere NUR die betroffenen wavePoints/Zählungen, sodass ALLE Regeln (lückenlose Label-Folge wie 1-2-3 oder A-B-C ohne fehlende Zwischenwellen, streng alternierende low/high, streng chronologische Zeitstempel aus den jeweiligen 15m/1h/4h-ZigZag-Pivots, keine Welle-4/1-Überlappung) 100 % erfüllt sind. Antworte ausschließlich mit dem vollständigen, korrigierten JSON.`;
+        const fixRes = await callGeminiWithFailover(
+          env,
+          [
+            { role: "user", parts: [{ text: promptText }] },
+            { role: "model", parts: [{ text: rawText }] },
+            { role: "user", parts: [{ text: fixPrompt }] },
+          ],
+          { aiDepth: "fast" }
+        );
+        const fixedJson = extractJsonObject(fixRes.rawText);
+        const fixedAnalysis = normalizeMultiScaleAnalysis(fixedJson, liveSnapshot);
+        const fixedIssues = validateMultiScaleAnalysis(fixedAnalysis);
+        if (fixedIssues.length < ewIssues.length) {
+          analysis = fixedAnalysis;
+          ewIssues = fixedIssues;
+          autoCorrected = true;
+        }
+      } catch (fixErr) {
+        console.warn("EW self-correction skipped:", fixErr.message);
+      }
+    }
     const durationMs = Date.now() - tLive0;
-    const parsedJson = extractJsonObject(rawText);
-    const analysis = normalizeMultiScaleAnalysis(parsedJson, liveSnapshot);
+    analysis.ewValidation = {
+      passed: ewIssues.length === 0,
+      autoCorrected,
+      issueCount: ewIssues.length,
+      issues: ewIssues.slice(0, 6),
+    };
 
     // Exakten Live-Kurs übernehmen
     if (liveSnapshot.livePrice) {

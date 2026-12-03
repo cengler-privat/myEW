@@ -2569,10 +2569,24 @@ function renderActiveEntry() {
     .filter(Boolean)
     .join("");
 
+  const ewVal = entry.analysis?.ewValidation;
+  const ewBadge = ewVal
+    ? ewVal.passed
+      ? `<span class="pill pill-bull has-tooltip" tabindex="0" data-tooltip="${escapeHtml(
+          ewVal.autoCorrected
+            ? "Alle Elliott-Wellen-Regeln bestanden (automatisch vom Server korrigiert)."
+            : "Alle Elliott-Wellen-Regeln (Sequenz, Alternierung, Impulsregeln) deterministisch bestanden."
+        )}">✓ EW-Regeln</span>`
+      : `<span class="pill pill-gold has-tooltip" tabindex="0" data-tooltip="${escapeHtml(
+          (ewVal.issues || []).join(" · ")
+        )}">⚠ EW-Hinweis (${ewVal.issueCount})</span>`
+    : "";
+
   el.resultBadges.innerHTML = `
     ${isMultiScale ? `<span class="pill pill-accent">${escapeHtml(modeCfg.label)}</span>` : ""}
     <span class="pill ${biasPillClass(a.marketBias)}">${biasLabel(a.marketBias)}</span>
     <span class="pill pill-muted">${escapeHtml(sourceLabel(entry.source))}</span>
+    ${ewBadge}
     ${deepBadge}
     ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
     ${tfBadges}
@@ -3915,39 +3929,47 @@ function updateEwChartOverlays() {
     const barStep = bars.length > 1 ? Math.max(60, bars[1].time - bars[0].time) : 3600;
     const maxSnapDist = barStep * 6;
 
-    const findBestBar = (wp) => {
+    const findBestBarIndex = (wp) => {
       if (Number.isFinite(wp.ts) && wp.ts >= minT - maxSnapDist && wp.ts <= maxT + maxSnapDist) {
-        let best = null;
+        let bestIdx = -1;
         let bestDiff = Infinity;
-        for (const b of bars) {
-          const diff = Math.abs(b.time - wp.ts);
+        for (let i = 0; i < bars.length; i++) {
+          const diff = Math.abs(bars[i].time - wp.ts);
           if (diff < bestDiff) {
             bestDiff = diff;
-            best = b;
+            bestIdx = i;
           }
         }
-        if (best) return best;
+        if (bestIdx !== -1) return bestIdx;
       }
       // Fallback: nächstgelegene Kerze anhand des exakten Hoch-/Tief-Preises
-      let bestByPrice = null;
+      let bestByPrice = -1;
       let bestPriceDiff = Infinity;
-      for (const b of bars) {
-        const ref = wp.type === "high" ? b.high : b.low;
+      for (let i = 0; i < bars.length; i++) {
+        const ref = wp.type === "high" ? bars[i].high : bars[i].low;
         const diff = Math.abs(ref - wp.price);
         if (diff < bestPriceDiff) {
           bestPriceDiff = diff;
-          bestByPrice = b;
+          bestByPrice = i;
         }
       }
       const maxPriceTolerance = Math.max(0.0005, wp.price * 0.015);
-      return bestByPrice && bestPriceDiff <= maxPriceTolerance ? bestByPrice : null;
+      return bestByPrice !== -1 && bestPriceDiff <= maxPriceTolerance ? bestByPrice : -1;
     };
 
-    const byTime = new Map();
+    // Kollisionen verhindern: kein Punkt darf einen früheren Punkt auf derselben Kerze überschreiben!
+    const usedBarIndices = new Set();
+    const sortedPoints = [];
     for (const wp of count.wavePoints) {
-      const bar = findBestBar(wp);
-      if (!bar) continue;
-      byTime.set(bar.time, {
+      let idx = findBestBarIndex(wp);
+      if (idx === -1) continue;
+      while (usedBarIndices.has(idx) && idx + 1 < bars.length) {
+        idx++;
+      }
+      if (usedBarIndices.has(idx)) continue;
+      usedBarIndices.add(idx);
+      const bar = bars[idx];
+      sortedPoints.push({
         time: bar.time,
         label: wp.label,
         type: wp.type,
@@ -3955,7 +3977,7 @@ function updateEwChartOverlays() {
       });
     }
 
-    const sortedPoints = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    sortedPoints.sort((a, b) => a.time - b.time);
     const waveColor =
       count.bias === "bullish" ? "#38bdf8" : count.bias === "bearish" ? "#fb7185" : "#e2e8f0";
 
