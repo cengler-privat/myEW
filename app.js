@@ -51,6 +51,7 @@ const state = {
   resultCollapsed: false,
   mt5Collapsed: true,
   mt5OpenSymbols: new Set(),
+  mt5Sort: { key: "time", dir: "desc" }, // Default: neueste oben
   blockOrder: [...DEFAULT_BLOCK_ORDER],
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
@@ -1049,17 +1050,76 @@ function formatMoney(val, currency = "EUR", showSign = false) {
   return `${sign}${formatted}${sym ? ` ${sym}` : ""}`;
 }
 
-function formatMt5Age(openTimeStr) {
-  if (!openTimeStr) return "—";
+function parseMt5OpenTimeMs(openTimeStr) {
+  if (!openTimeStr) return 0;
   const iso = String(openTimeStr).trim().replace(/^(\d{4})\.(\d{2})\.(\d{2})\s+/, "$1-$2-$3T") + "Z";
   const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "—";
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function formatMt5Age(openTimeStr) {
+  const ms = parseMt5OpenTimeMs(openTimeStr);
+  if (!ms) return "—";
   const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
   if (diffMin < 60) return `${diffMin}m`;
   const diffH = Math.floor(diffMin / 60);
   if (diffH < 48) return `${diffH}h`;
   const diffD = Math.floor(diffH / 24);
   return `${diffD}d`;
+}
+
+function sortMt5Positions(list) {
+  const { key, dir } = state.mt5Sort || { key: "time", dir: "desc" };
+  const mult = dir === "asc" ? 1 : -1;
+  return [...list].sort((a, b) => {
+    let va = 0;
+    let vb = 0;
+    switch (key) {
+      case "dir":
+        va = a.type === "BUY" ? 1 : 0;
+        vb = b.type === "BUY" ? 1 : 0;
+        break;
+      case "vol":
+        va = Number(a.volume || 0);
+        vb = Number(b.volume || 0);
+        break;
+      case "price":
+        va = Number(a.openPrice || 0);
+        vb = Number(b.openPrice || 0);
+        break;
+      case "profit":
+        va = Number(a.profit || 0);
+        vb = Number(b.profit || 0);
+        break;
+      case "sl":
+        va = Number(a.sl || 0);
+        vb = Number(b.sl || 0);
+        break;
+      case "tp":
+        va = Number(a.tp || 0);
+        vb = Number(b.tp || 0);
+        break;
+      case "swap":
+        va = Number(a.swap || 0);
+        vb = Number(b.swap || 0);
+        break;
+      case "time":
+      default:
+        va = parseMt5OpenTimeMs(a.openTime);
+        vb = parseMt5OpenTimeMs(b.openTime);
+        break;
+    }
+    if (va === vb) return String(b.ticket || "").localeCompare(String(a.ticket || ""));
+    return (va - vb) * mult;
+  });
+}
+
+function shortOrderTypeLabel(typeRaw) {
+  const t = String(typeRaw || "").toUpperCase();
+  if (t.includes("STOP_LIMIT")) return "Stop-Lim";
+  if (t.includes("LIMIT")) return "Limit";
+  if (t.includes("STOP")) return "Stop";
+  return "Order";
 }
 
 function computeMt5SymbolStats(symbol, positions) {
@@ -1252,31 +1312,49 @@ function renderMt5PositionsBar() {
     ${silverRowHtml}
   `;
 
-  // 3. Body: Positionen gruppiert je Symbol (jedes Symbol einzeln einklappbar)
-  if (allPositions.length === 0) {
-    el.mt5Body.innerHTML = `<div class="muted-sm">Aktuell keine offenen MT5-Positionen.</div>`;
+  // 3. Body: Positionen + Pending Orders gruppiert je Symbol (jedes Symbol einzeln einklappbar)
+  if (allPositions.length === 0 && allOrders.length === 0) {
+    el.mt5Body.innerHTML = `<div class="muted-sm">Aktuell keine offenen MT5-Positionen oder Pending Orders.</div>`;
     return;
   }
 
   const bySymbol = new Map();
+  const ordersBySymbol = new Map();
   for (const p of allPositions) {
     const sym = sanitizeSymbol(p.symbol || "XAGUSD");
     if (!bySymbol.has(sym)) bySymbol.set(sym, []);
     bySymbol.get(sym).push(p);
   }
+  for (const o of allOrders) {
+    const sym = sanitizeSymbol(o.symbol || "XAGUSD");
+    if (!ordersBySymbol.has(sym)) ordersBySymbol.set(sym, []);
+    ordersBySymbol.get(sym).push(o);
+    if (!bySymbol.has(sym)) bySymbol.set(sym, []);
+  }
 
   const sortedSymbols = Array.from(bySymbol.keys()).sort((a, b) => {
     if (a === "XAGUSD") return -1;
     if (b === "XAGUSD") return 1;
-    return bySymbol.get(b).length - bySymbol.get(a).length || a.localeCompare(b);
+    const countDiff =
+      bySymbol.get(b).length + (ordersBySymbol.get(b)?.length || 0) -
+      (bySymbol.get(a).length + (ordersBySymbol.get(a)?.length || 0));
+    return countDiff || a.localeCompare(b);
   });
+
+  const renderTh = (key, label, isNum = false) => {
+    const isActive = state.mt5Sort?.key === key;
+    const arrow = isActive ? (state.mt5Sort.dir === "asc" ? "▲" : "▼") : "";
+    return `<th data-mt5-sort="${key}" class="${isNum ? "num " : ""}${isActive ? "sorted" : ""}" title="Nach ${label} sortieren">${label}${
+      arrow ? `<span class="mt5-sort-ind">${arrow}</span>` : ""
+    }</th>`;
+  };
 
   el.mt5Body.innerHTML = sortedSymbols
     .map((sym) => {
-      const list = bySymbol.get(sym);
+      const list = sortMt5Positions(bySymbol.get(sym) || []);
+      const symOrders = ordersBySymbol.get(sym) || [];
       const stats = computeMt5SymbolStats(sym, list);
       const isOpen = state.mt5OpenSymbols.has(sym);
-      const netCls = stats.totalNet >= 0 ? "pos" : "neg";
 
       const rowsHtml = list
         .map((p) => {
@@ -1302,6 +1380,26 @@ function renderMt5PositionsBar() {
         })
         .join("");
 
+      const orderRowsHtml = symOrders
+        .map((o) => {
+          const isBuy = !String(o.type || "").toUpperCase().includes("SELL");
+          const slStr = o.sl ? formatPrice(o.sl, stats.decimals) : "—";
+          const tpStr = o.tp ? formatPrice(o.tp, stats.decimals) : "—";
+          return `
+            <tr class="mt5-order-row" title="Pending Order: ${escapeHtml(o.type)}">
+              <td><span class="mt5-dir-badge ${isBuy ? "long" : "short"}">${isBuy ? "L" : "S"}</span></td>
+              <td title="${escapeHtml(o.rawSymbol || sym)}">${escapeHtml(stats.shortSym)}</td>
+              <td>${Number(o.volume || 0).toFixed(2)}@${formatPrice(o.price, stats.decimals)}</td>
+              <td class="num"><span class="mt5-order-tag">${escapeHtml(shortOrderTypeLabel(o.type))}</span></td>
+              <td class="num">Pending</td>
+              <td class="num">${slStr}</td>
+              <td class="num">${tpStr}</td>
+              <td class="num">—</td>
+            </tr>
+          `;
+        })
+        .join("");
+
       const symSwapCls = stats.totalSwap >= 0 ? "pos" : "neg";
       return `
         <details class="mt5-sym-group" data-mt5-sym="${escapeHtml(sym)}" ${isOpen ? "open" : ""}>
@@ -1309,31 +1407,30 @@ function renderMt5PositionsBar() {
             <span class="mt5-sym-summary-left">
               <span class="mt5-sym-caret" aria-hidden="true">▾</span>
               <span class="mt5-sym-code" title="${escapeHtml(sym)}">${escapeHtml(stats.shortSym)}</span>
-              <span class="pill pill-muted">${stats.count}</span>
-              <span class="mt5-ls-long">L ${stats.longVol.toFixed(2)}</span>
+              <span class="pill pill-muted">${stats.count}${symOrders.length ? ` +${symOrders.length}` : ""}</span>
+              ${stats.longVol > 0 ? `<span class="mt5-ls-long">L ${stats.longVol.toFixed(2)}</span>` : ""}
               ${stats.shortVol > 0 ? `<span class="mt5-ls-short">S ${stats.shortVol.toFixed(2)}</span>` : ""}
             </span>
             <span class="mt5-sym-summary-right">
-              ${renderBreakEvenBadge(stats)}
-              <span class="mt5-kpi-label">Swap</span>
-              <span class="mt5-pnl ${symSwapCls}">${escapeHtml(formatMoney(stats.totalSwap, curr, true))}</span>
+              ${list.length > 0 ? renderBreakEvenBadge(stats) : ""}
+              ${list.length > 0 ? `<span class="mt5-kpi-label">Swap</span><span class="mt5-pnl ${symSwapCls}">${escapeHtml(formatMoney(stats.totalSwap, curr, true))}</span>` : `<span class="mt5-order-tag">${symOrders.length} Pending</span>`}
             </span>
           </summary>
           <div class="mt5-pos-table-wrap">
             <table class="mt5-pos-table">
               <thead>
                 <tr>
-                  <th></th>
+                  ${renderTh("dir", "L/S")}
                   <th>Sym</th>
-                  <th>Lot@Kurs</th>
-                  <th class="num">Wert</th>
-                  <th class="num">Alter</th>
-                  <th class="num">SL</th>
-                  <th class="num">TP</th>
-                  <th class="num">Swap</th>
+                  ${renderTh("vol", "Lot@Kurs")}
+                  ${renderTh("profit", "Wert", true)}
+                  ${renderTh("time", "Alter", true)}
+                  ${renderTh("sl", "SL", true)}
+                  ${renderTh("tp", "TP", true)}
+                  ${renderTh("swap", "Swap", true)}
                 </tr>
               </thead>
-              <tbody>${rowsHtml}</tbody>
+              <tbody>${rowsHtml}${orderRowsHtml}</tbody>
             </table>
           </div>
         </details>
@@ -3255,6 +3352,20 @@ function wireEventListeners() {
     state.mt5Collapsed = !state.mt5Collapsed;
     saveSettings();
     applySectionCollapseUI();
+  });
+
+  // Sortierung per Klick auf Spalten-Überschriften in MT5-Tabelle
+  el.mt5Body.addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-mt5-sort]");
+    if (!th) return;
+    const key = th.getAttribute("data-mt5-sort");
+    if (!key) return;
+    if (state.mt5Sort.key === key) {
+      state.mt5Sort.dir = state.mt5Sort.dir === "asc" ? "desc" : "asc";
+    } else {
+      state.mt5Sort = { key, dir: key === "time" || key === "profit" || key === "vol" ? "desc" : "asc" };
+    }
+    renderMt5PositionsBar();
   });
 
   // Geöffnete Symbol-Gruppen im MT5-Block beim 15s-Refresh offen halten

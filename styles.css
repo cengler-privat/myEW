@@ -3513,3 +3513,37 @@ kbd {
   color: var(--bear);
   border: 1px solid rgba(244, 63, 94, 0.45);
 }
+
+/* MT5 Sortierbare Tabellen-Header & kursive Pending Orders */
+.mt5-pos-table th[data-mt5-sort] {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.14s ease;
+}
+
+.mt5-pos-table th[data-mt5-sort]:hover,
+.mt5-pos-table th[data-mt5-sort].sorted {
+  color: var(--accent);
+}
+
+.mt5-sort-ind {
+  font-size: 0.62rem;
+  margin-left: 3px;
+  opacity: 0.85;
+}
+
+.mt5-pos-table tr.mt5-order-row {
+  font-style: italic;
+  color: var(--text-secondary);
+  background: rgba(168, 85, 247, 0.05);
+}
+
+.mt5-pos-table tr.mt5-order-row .mt5-dir-badge {
+  border-style: dashed;
+  opacity: 0.85;
+}
+
+.mt5-order-tag {
+  color: #c084fc;
+  font-size: 0.72rem;
+}
