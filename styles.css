@@ -2959,3 +2959,51 @@ kbd {
     justify-content: space-between;
   }
 }
+
+/* -------------------------------------------------------------------------
+   Sticky-Chrome Fix (kein Durchscheinen über/hinter Header) & Croc-Pill Wrap
+   ------------------------------------------------------------------------- */
+.app-shell {
+  padding-top: 0;
+}
+
+.sticky-chrome {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  background: var(--bg-base, #090d16);
+  padding: 10px 0 10px;
+  margin: 0 -14px 4px;
+  padding-left: 14px;
+  padding-right: 14px;
+  box-shadow: 0 8px 18px rgba(9, 13, 22, 0.92);
+}
+
+.sticky-chrome .topbar {
+  position: static;
+  top: auto;
+  margin-bottom: 8px;
+  background: #111827;
+}
+
+.sticky-chrome .sticky-zoom-bar {
+  position: static;
+  top: auto;
+  margin-bottom: 0;
+  background: #111827;
+}
+
+.indicator-signals-box {
+  overflow: hidden;
+}
+
+.indicator-signals-header .pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  text-align: left;
+  line-height: 1.38;
+  border-radius: 10px;
+  padding: 4px 10px;
+}
