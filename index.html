@@ -352,7 +352,7 @@
                 <input type="checkbox" id="ewShowEma" checked />
                 <span>EMA 20/50</span>
               </label>
-              <label class="ew-toggle-label">
+              <label id="ewShowMt5Wrap" class="ew-toggle-label">
                 <input type="checkbox" id="ewShowMt5" checked />
                 <span>MT5</span>
               </label>
@@ -409,6 +409,28 @@
 
       <form id="settingsForm" class="modal-body">
         <div class="field-group">
+          <label class="checkbox-row" for="debugModeCheckbox">
+            <input type="checkbox" id="debugModeCheckbox" />
+            <span>
+              <strong>Debug-Logging aktivieren</strong>
+              <small class="context-preview">Zeigt unten ein Log-Panel mit Modell-Auswahl, Gemini-Versuchen, HTTP-Statuscodes &amp; Antwortzeiten.</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="field-group">
+          <label class="checkbox-row" for="mt5EnabledCheckbox">
+            <input type="checkbox" id="mt5EnabledCheckbox" checked />
+            <span>
+              <strong>MetaTrader 5 Integration aktivieren</strong>
+              <small class="context-preview">Synchronisiert offene MT5-Positionen &amp; Pending Orders in den EW-Chart und KI-Kontext.</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="menu-divider" style="margin: 12px 0;"></div>
+
+        <div class="field-group">
           <label for="workerUrlInput" class="field-label">Cloudflare Worker URL</label>
           <input
             type="url"
@@ -445,16 +467,6 @@
             placeholder="Silber EW Analyse (15m + 1h)"
           />
           <small class="field-hint">Exakter Name deines Kurzbefehls in macOS <code>Kurzbefehle.app</code> (wird per <code>shortcuts://run-shortcut</code> gestartet).</small>
-        </div>
-
-        <div class="field-group">
-          <label class="checkbox-row" for="debugModeCheckbox">
-            <input type="checkbox" id="debugModeCheckbox" />
-            <span>
-              <strong>Debug-Logging aktivieren</strong>
-              <small class="context-preview">Zeigt unten ein Log-Panel mit Modell-Auswahl, Gemini-Versuchen, HTTP-Statuscodes &amp; Antwortzeiten.</small>
-            </span>
-          </label>
         </div>
 
         <div id="testConnectionStatus" class="status-box hidden"></div>

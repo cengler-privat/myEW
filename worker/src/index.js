@@ -34,7 +34,7 @@ const MAX_FAVORITES = 24;
 const MAX_IMAGES_PER_REQUEST = 6;
 const MAX_BASE64_BYTES_PER_IMAGE = 6 * 1024 * 1024; // ~6 MB pro Bild
 const GEMINI_TIMEOUT_MS = 28_000;
-const GEMINI_DEEP_TIMEOUT_MS = 35_000;
+const GEMINI_DEEP_TIMEOUT_MS = 45_000;
 const MODELS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 Stunden
 
 const RETRACEMENT_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 0.886];
@@ -312,8 +312,8 @@ function getThinkingConfigForModel(modelName, aiDepth = "fast") {
   if (!match) return null;
   const major = parseFloat(match[1]);
   if (aiDepth === "deep") {
-    if (major >= 3) return { thinkingLevel: "high" };
-    if (major >= 2.5) return { thinkingBudget: 4096 };
+    if (major >= 3) return { thinkingLevel: "medium" };
+    if (major >= 2.5) return { thinkingBudget: 2048 };
     return null;
   }
   if (major >= 3) {
@@ -661,6 +661,8 @@ async function callGeminiWithFailover(env, contents, options = {}) {
           ok: false,
           error: `Timeout nach ${timeoutSec}s`,
         });
+        recordModelHealthFailure(health, modelName, "TIMEOUT");
+        healthDirty = true;
         continue;
       }
       if (err.message.includes("Auth-Fehler")) {
@@ -1244,7 +1246,7 @@ async function handleChat(request, env) {
     }
   }
 
-  const mtContext = await formatMtContextForSymbol(env, symbol);
+  const mtContext = body?.includeMt5 === false ? "" : await formatMtContextForSymbol(env, symbol);
   const systemInstruction = `Du bist der zentrale KI-Trading-Co-Pilot der App „EW & Fibo Pilot“ für **${symbol}**.
 Du antwortest präzise, strukturiert und praxisnah auf **Deutsch** (kompakte Absätze, klare Bulletpoints, exakte ${symbol}-Kurse mit ${decimals} Nachkommastellen).
 Du kannst sowohl Rückfragen zur aktuellen/letzten ${symbol}-Analyse (Top-3 Elliott-Wellen-Zählungen, deterministische Fibonacci-Level, Invalidierungen, Multi-Timeframe-Konfluenz, Croc 3.0 Lochstreifen) beantworten als auch darüber hinausgehende Fragen zu ${symbol}, Elliott-Wellen-Regeln, Fibonacci-Strategien, Trade-Management, CRV/Stop-Loss-Szenarien und Makro-Einflüssen.
@@ -1880,7 +1882,7 @@ async function handleAnalyzeLive(request, env) {
       body?.timeframes || DEFAULT_LIVE_TIMEFRAMES
     );
     const ohlcMs = Date.now() - tLive0;
-    const mtContext = await formatMtContextForSymbol(env, symbol);
+    const mtContext = body?.includeMt5 === false ? "" : await formatMtContextForSymbol(env, symbol);
     const promptText =
       buildLiveElliottWavePrompt(liveSnapshot, previousContext, note, images) + mtContext;
 

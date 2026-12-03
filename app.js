@@ -61,6 +61,7 @@ const state = {
   ewShowFibos: true,
   ewShowEma: true,
   ewShowMt5: true,
+  mt5Enabled: true,
   mt5State: null,
   mt5TimerId: null,
   ewChart: null,
@@ -141,6 +142,7 @@ const el = {
   ewShowWaves: document.getElementById("ewShowWaves"),
   ewShowFibos: document.getElementById("ewShowFibos"),
   ewShowEma: document.getElementById("ewShowEma"),
+  ewShowMt5Wrap: document.getElementById("ewShowMt5Wrap"),
   ewShowMt5: document.getElementById("ewShowMt5"),
   mt5PositionsBar: document.getElementById("mt5PositionsBar"),
   ewLiveDistance: document.getElementById("ewLiveDistance"),
@@ -211,6 +213,7 @@ const el = {
   toggleTokenBtn: document.getElementById("toggleTokenBtn"),
   macShortcutNameInput: document.getElementById("macShortcutNameInput"),
   debugModeCheckbox: document.getElementById("debugModeCheckbox"),
+  mt5EnabledCheckbox: document.getElementById("mt5EnabledCheckbox"),
   testConnectionBtn: document.getElementById("testConnectionBtn"),
   testConnectionStatus: document.getElementById("testConnectionStatus"),
 
@@ -498,6 +501,9 @@ function loadSettings() {
     if (typeof parsed.ewShowMt5 === "boolean") {
       state.ewShowMt5 = parsed.ewShowMt5;
     }
+    if (typeof parsed.mt5Enabled === "boolean") {
+      state.mt5Enabled = parsed.mt5Enabled;
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -528,6 +534,7 @@ function saveSettings() {
       ewShowFibos: state.ewShowFibos,
       ewShowEma: state.ewShowEma,
       ewShowMt5: state.ewShowMt5,
+      mt5Enabled: state.mt5Enabled,
     })
   );
 }
@@ -986,7 +993,7 @@ async function apiFetch(path, options = {}) {
 }
 
 async function syncMt5State() {
-  if (!isConfigured()) return;
+  if (!isConfigured() || !state.mt5Enabled) return;
   try {
     const data = await apiFetch("/mt-state", { method: "GET" });
     if (data && data.ok) {
@@ -1000,6 +1007,7 @@ async function syncMt5State() {
 }
 
 function getActiveMt5ForSymbol(symbol = state.activeSymbol) {
+  if (!state.mt5Enabled) return { positions: [], orders: [], updatedAt: null, currency: "" };
   const mt = state.mt5State;
   if (!mt || !mt.connected) return { positions: [], orders: [], updatedAt: null, currency: "" };
   const sym = sanitizeSymbol(symbol);
@@ -1011,6 +1019,27 @@ function getActiveMt5ForSymbol(symbol = state.activeSymbol) {
     updatedAt: mt.updatedAt || null,
     currency: mt.account?.currency || "",
   };
+}
+
+function applyMt5EnabledUI() {
+  if (el.ewShowMt5Wrap) {
+    el.ewShowMt5Wrap.classList.toggle("hidden", !state.mt5Enabled);
+  }
+  if (!state.mt5Enabled) {
+    if (state.mt5TimerId) {
+      clearInterval(state.mt5TimerId);
+      state.mt5TimerId = null;
+    }
+    if (el.mt5PositionsBar) {
+      el.mt5PositionsBar.classList.add("hidden");
+      el.mt5PositionsBar.innerHTML = "";
+    }
+    updateEwChartOverlays();
+  } else {
+    startMt5Polling();
+    renderMt5PositionsBar();
+    updateEwChartOverlays();
+  }
 }
 
 function renderMt5PositionsBar() {
@@ -1063,10 +1092,10 @@ function startMt5Polling() {
     clearInterval(state.mt5TimerId);
     state.mt5TimerId = null;
   }
-  if (!isConfigured()) return;
+  if (!isConfigured() || !state.mt5Enabled) return;
   syncMt5State();
   state.mt5TimerId = setInterval(() => {
-    if (!document.hidden && isConfigured()) {
+    if (!document.hidden && isConfigured() && state.mt5Enabled) {
       syncMt5State();
     }
   }, 15_000);
@@ -1688,6 +1717,7 @@ async function runLiveAnalysis() {
       symbol: sym,
       analysisMode: "all",
       aiDepth: state.aiDepth,
+      includeMt5: state.mt5Enabled,
       debug: state.debugMode,
       timeframes: ALL_LIVE_TIMEFRAMES,
       images: state.queue.map((item) => ({
@@ -2462,6 +2492,7 @@ function openSettingsModal() {
   el.appTokenInput.value = state.appToken;
   el.macShortcutNameInput.value = state.macShortcutName;
   el.debugModeCheckbox.checked = state.debugMode;
+  if (el.mt5EnabledCheckbox) el.mt5EnabledCheckbox.checked = state.mt5Enabled;
   el.testConnectionStatus.classList.add("hidden");
   el.settingsModal.classList.remove("hidden");
   el.workerUrlInput.focus();
@@ -2809,9 +2840,11 @@ function wireEventListeners() {
     state.appToken = el.appTokenInput.value.trim();
     state.macShortcutName = el.macShortcutNameInput.value.trim() || "Silber EW Analyse (15m + 1h)";
     state.debugMode = el.debugModeCheckbox.checked;
+    state.mt5Enabled = el.mt5EnabledCheckbox ? el.mt5EnabledCheckbox.checked : true;
     saveSettings();
     updateConfigurationUI();
     updateDebugUI();
+    applyMt5EnabledUI();
     closeSettingsModal();
     showToast("Einstellungen gespeichert.", "ok");
     if (isConfigured()) {
@@ -3730,6 +3763,7 @@ async function sendChatMessage(rawText) {
         message: text,
         history: priorTurns,
         includeContext: state.chatIncludeContext,
+        includeMt5: state.mt5Enabled,
         activeAnalysis: activeEntry
           ? {
               id: activeEntry.id,
@@ -3953,6 +3987,7 @@ async function init() {
   applySectionCollapseUI();
   updateConfigurationUI();
   updateDebugUI();
+  applyMt5EnabledUI();
   renderQueue();
   renderTradingViewWidget();
   renderChatMessages();
