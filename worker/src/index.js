@@ -1593,8 +1593,15 @@ export function validateElliottWaveCount(count, scaleKey = "standard") {
     }
   }
 
-  // 2. Lückenlose Label-Folge prüfen (kein 1->3 ohne 2, kein A->C ohne B!)
-  const tokens = pts.map((p) => ({ pt: p, tok: normalizeEwLabelToken(p.label) }));
+  // 2. Startpunkt & lückenlose Label-Folge prüfen (immer mit 1/A starten; kein 1->3 ohne 2, kein A->C ohne B!)
+  const tokens = pts
+    .map((p) => ({ pt: p, tok: normalizeEwLabelToken(p.label) }))
+    .filter((x) => !/^\(?0\)?$/.test(String(x.pt.label || "").trim()));
+  if (tokens.length > 0 && tokens[0].tok && tokens[0].tok.idx > 1) {
+    issues.push(
+      `${tag} Zählung startet mit "${tokens[0].pt.label}" statt mit "0" (Startpunkt ohne Zahl) -> "1" bzw. "A" am ersten Wendepunkt.`
+    );
+  }
   for (let i = 1; i < tokens.length; i++) {
     const a = tokens[i - 1];
     const b = tokens[i];
@@ -1981,7 +1988,7 @@ Für **jede** der 3 Ebenen liefere exakt die **Top-3 Elliott-Wellen-Zählungen**
 
 HARTE ELLIOTT-WELLEN- & ZIGZAG-PFLICHTREGELN (WERDEN SERVERSEITIG GEPRÜFT):
 1. **Strikte ZigZag-Quelle je Ebene:** Wähle die "wavePoints" für **"intraday"** ausschließlich aus den **15m**-ZigZag-Pivots ("detectedSwingPivots"), für **"standard"** ausschließlich aus den **1h**-ZigZag-Pivots, und für **"macro"** ausschließlich aus den **4h/1d**-ZigZag-Pivots!
-2. **Lückenlose Label-Folge:** Überspringe NIEMALS eine Zwischenwelle (kein "1" → "3" ohne "2", kein "A" → "C" ohne "B", kein "W" → "Y" ohne "X") und nutze **kein "0"** als Startlabel!
+2. **Startpunkt "0" & lückenlose Label-Folge:** Setze als ersten Punkt in "wavePoints" immer den **Startpunkt "0"** (wird im Chart ohne Zahl als reiner Linien-Anker gezeichnet), und erst am **ersten Wendepunkt** die **"1"** bzw. **"A"** (oder "i"/"a"). Überspringe NIEMALS eine Zwischenwelle (kein "1" → "3" ohne "2", kein "A" → "C" ohne "B") und beginne NIEMALS mit "2", "3", "B" oder "C"!
 3. **Streng alternierend & chronologisch:** Nach "low" MUSS zwingend "high" folgen (und umgekehrt), mit streng ansteigenden Zeitstempeln "time".
 4. **Impuls-Regeln:** Im regulären Impuls darf Welle 4 niemals in das Preisgebiet von Welle 1 überlappen, und Welle 3 darf niemals die kürzeste Antriebswelle sein.
 
@@ -2014,7 +2021,9 @@ ANTWORTE AUSSCHLIESSLICH MIT VALIDEM JSON (keine Markdown-Fences, kein Fließtex
           "targets": [{ "label": "Ziel 1", "price": 46.80 }, { "label": "Ziel 2", "price": 49.40 }],
           "pivots": { "swingA": 38.19, "swingB": 45.01, "swingC": 42.58, "pivotDescription": "A=Tief, B=Hoch, C=Korrektur" },
           "wavePoints": [
-            { "label": "2", "time": "2026-11-25 15:00", "price": 38.194, "type": "low" },
+            { "label": "0", "time": "2026-11-25 15:00", "price": 38.194, "type": "low" },
+            { "label": "1", "time": "2026-11-28 12:00", "price": 43.200, "type": "high" },
+            { "label": "2", "time": "2026-11-29 04:00", "price": 40.900, "type": "low" },
             { "label": "3", "time": "2026-11-30 01:00", "price": 45.006, "type": "high" },
             { "label": "4", "time": "2026-12-01 02:00", "price": 42.577, "type": "low" }
           ]
