@@ -1661,6 +1661,81 @@ function applyMt5EnabledUI() {
   }
 }
 
+function estimateLiveMt5Account(mt) {
+  const acc = mt?.account || {};
+  const eq0 = Number(acc.equity);
+  const fm0 = Number(acc.freeMargin);
+  const ml0 = Number(acc.marginLevel);
+  const fallback = { equity: eq0, freeMargin: fm0, marginLevel: ml0, isEstimated: false, estimatedSymbols: [] };
+
+  if (!Number.isFinite(eq0) || !Number.isFinite(fm0)) return fallback;
+  const snapshotMs = mt?.updatedAt ? Date.parse(mt.updatedAt) : 0;
+  // Nur hochrechnen, wenn MT5-Snapshot > 25 s alt ist (z. B. Mac im Standby oder unterwegs am Handy)
+  if (!snapshotMs || Date.now() - snapshotMs <= 25_000) return fallback;
+
+  const positions = Array.isArray(mt?.positions) ? mt.positions : [];
+  if (positions.length === 0) return fallback;
+
+  // Exakten Broker-Multiplikator (Kontowährung pro 1 Lot & 1.00 Preisbewegung) aus offenen Positionen ableiten
+  const factorBySym = new Map();
+  const bySym = new Map();
+  for (const p of positions) {
+    const sym = sanitizeSymbol(p.symbol || "");
+    if (!sym) continue;
+    if (!bySym.has(sym)) bySym.set(sym, []);
+    bySym.get(sym).push(p);
+  }
+
+  for (const [sym, list] of bySym.entries()) {
+    let absProfitSum = 0;
+    let absMoveVolSum = 0;
+    for (const p of list) {
+      const openP = Number(p.openPrice);
+      const curP = Number(p.currentPrice);
+      const vol = Number(p.volume);
+      const prof = Number(p.profit);
+      const dP = Math.abs(curP - openP);
+      if (Number.isFinite(openP) && Number.isFinite(curP) && Number.isFinite(vol) && Number.isFinite(prof) && vol > 0 && dP > 0.0005 && Math.abs(prof) > 0.01) {
+        absProfitSum += Math.abs(prof);
+        absMoveVolSum += dP * vol;
+      }
+    }
+    if (absMoveVolSum > 0) {
+      factorBySym.set(sym, absProfitSum / absMoveVolSum);
+    }
+  }
+
+  let totalDelta = 0;
+  const usedSyms = new Set();
+  for (const p of positions) {
+    const sym = sanitizeSymbol(p.symbol || "");
+    const liveEntry = state.favoritePrices?.get(sym);
+    const factor = factorBySym.get(sym);
+    if (!liveEntry || !factor || !(liveEntry.fetchedAt > snapshotMs)) continue;
+    const curP = Number(p.currentPrice);
+    const vol = Number(p.volume);
+    if (!Number.isFinite(curP) || !Number.isFinite(vol) || vol <= 0) continue;
+    const dir = String(p.type || "").toUpperCase() === "SELL" ? -1 : 1;
+    totalDelta += (liveEntry.price - curP) * dir * vol * factor;
+    usedSyms.add(sym);
+  }
+
+  if (usedSyms.size === 0 || !Number.isFinite(totalDelta)) return fallback;
+
+  const usedMargin = eq0 - fm0;
+  const liveEq = eq0 + totalDelta;
+  const liveFm = fm0 + totalDelta;
+  const liveMl = usedMargin > 0.01 ? (liveEq / usedMargin) * 100 : ml0;
+
+  return {
+    equity: liveEq,
+    freeMargin: liveFm,
+    marginLevel: liveMl,
+    isEstimated: true,
+    estimatedSymbols: Array.from(usedSyms),
+  };
+}
+
 function renderMt5PositionsBar() {
   if (!el.mt5Section || !el.mt5HeaderSummary || !el.mt5Body) return;
   if (!state.mt5Enabled || !state.mt5State || !state.mt5State.connected) {
@@ -1676,9 +1751,15 @@ function renderMt5PositionsBar() {
   const curr = acc.currency || "EUR";
   const allPositions = Array.isArray(mt.positions) ? mt.positions : [];
   const allOrders = Array.isArray(mt.orders) ? mt.orders : [];
+  const liveAcc = estimateLiveMt5Account(mt);
+  const estPrefix = liveAcc.isEstimated ? "~" : "";
+  const ageStr = mt.updatedAt ? formatTimeHms(mt.updatedAt) : "";
+  const estTitleAttr = liveAcc.isEstimated
+    ? ` title="${escapeHtml(`Live-Hochrechnung aus aktuellem Kurs (${liveAcc.estimatedSymbols.join(", ")}) · MT5-Basis: ${ageStr || "unbekannt"}`)}"`
+    : "";
 
   // 1. Header Zeile 1: Equity, Margin Level (4-stufig), Freies Kapital, Summe Swaps, Anzahl Positionen
-  const ml = Number(acc.marginLevel);
+  const ml = Number(liveAcc.marginLevel);
   const mlClass =
     !Number.isFinite(ml) || ml <= 0
       ? ""
@@ -1689,15 +1770,14 @@ function renderMt5PositionsBar() {
       : ml < 150
       ? "warn-yellow"
       : "ok";
-  const mlText = Number.isFinite(ml) && ml > 0 ? `${ml.toFixed(1).replace(".", ",")}%` : "—";
+  const mlText = Number.isFinite(ml) && ml > 0 ? `${estPrefix}${ml.toFixed(1).replace(".", ",")}%` : "—";
 
-  const fm = Number(acc.freeMargin);
+  const fm = Number(liveAcc.freeMargin);
   const fmClass = !Number.isFinite(fm) ? "" : fm > 0 ? "ok" : "danger";
-  const eq = Number(acc.equity);
+  const eq = Number(liveAcc.equity);
   const eqClass = !Number.isFinite(eq) ? "" : eq > 0 ? "" : "danger";
   const totalAllSwaps = allPositions.reduce((s, p) => s + Number(p.swap || 0), 0);
   const totalSwapClass = totalAllSwaps >= 0 ? "ok" : "danger";
-  const ageStr = mt.updatedAt ? formatTimeHms(mt.updatedAt) : "";
 
   // 2. Header Zeile 2: Short/Long Ratio für Silber (XAGUSD) inkl. Summe Short, Summe Long & @0 Break-Even
   const silverPositions = allPositions.filter((p) => sanitizeSymbol(p.symbol) === "XAGUSD");
@@ -1719,9 +1799,9 @@ function renderMt5PositionsBar() {
 
   el.mt5HeaderSummary.innerHTML = `
     <div class="mt5-kpi-row">
-      <span class="mt5-kpi"><span class="mt5-kpi-label">Equity</span><strong class="mt5-kpi-val ${eqClass}">${escapeHtml(formatMoney(eq, curr))}</strong></span>
-      <span class="mt5-kpi"><span class="mt5-kpi-label">Margin</span><strong class="mt5-kpi-val ${mlClass}">${escapeHtml(mlText)}</strong></span>
-      <span class="mt5-kpi"><span class="mt5-kpi-label">Frei</span><strong class="mt5-kpi-val ${fmClass}">${escapeHtml(formatMoney(fm, curr))}</strong></span>
+      <span class="mt5-kpi"${estTitleAttr}><span class="mt5-kpi-label">Equity</span><strong class="mt5-kpi-val ${eqClass}">${escapeHtml(estPrefix + formatMoney(eq, curr))}</strong></span>
+      <span class="mt5-kpi"${estTitleAttr}><span class="mt5-kpi-label">Margin</span><strong class="mt5-kpi-val ${mlClass}">${escapeHtml(mlText)}</strong></span>
+      <span class="mt5-kpi"${estTitleAttr}><span class="mt5-kpi-label">Frei</span><strong class="mt5-kpi-val ${fmClass}">${escapeHtml(estPrefix + formatMoney(fm, curr))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
@@ -4959,6 +5039,13 @@ async function fetchHeaderLivePrice() {
       }
     }
     updateEwChartOverlays();
+    // Falls MT5-Snapshot > 25 s alt (z. B. Mac im Standby / unterwegs), Equity & Marge live aus aktuellem Kurs hochrechnen
+    if (state.mt5Enabled && state.mt5State?.connected && state.mt5State?.updatedAt) {
+      const snapAgeMs = Date.now() - Date.parse(state.mt5State.updatedAt);
+      if (snapAgeMs > 25_000) {
+        renderMt5PositionsBar();
+      }
+    }
   } catch {
     // Ticker-Fehler stillschweigend ignorieren, beim nächsten 8s-Intervall erneut versuchen
   }
