@@ -134,8 +134,8 @@ compress_chart() {
     sips -s format jpeg -s formatOptions 82 "$src" --out "$dst" >/dev/null
   fi
 
-  # Scharfe Vorschau (720px Breite) für das skalierbare PWA-Popup
-  sips -s format jpeg -s formatOptions 72 --resampleWidth 720 "$dst" --out "$thumb" >/dev/null
+  # Scharfe, aber kompakte Vorschau (max. 900px längste Kante, Qualität 62 -> sicher < 180 KB Base64)
+  sips -s format jpeg -s formatOptions 62 -Z 900 "$dst" --out "$thumb" >/dev/null
 }
 
 compress_chart "$RAW_15M" "$JPG_15M" "$THUMB_15M"
@@ -251,4 +251,34 @@ fi
 
 echo "[EW Pilot · $EW_SYMBOL] Analyse erfolgreich gespeichert (${ENTRY_ID:-OK}). Öffne PWA: $TARGET_URL"
 notify "EW & Fibo Pilot · $EW_SYMBOL" "15m + 1h ${EW_SYMBOL}-Analyse fertig! Öffne PWA…"
-open "$TARGET_URL"
+
+# Bestehendes Chrome-Tab der PWA wiederverwenden (statt jedes Mal ein neues Tab zu öffnen)
+REUSED_TAB="$(osascript - "$EW_PWA_URL" "$TARGET_URL" <<'APPLESCRIPT' 2>/dev/null || true
+on run argv
+  set baseUrl to item 1 of argv
+  set targetUrl to item 2 of argv
+  if application "Google Chrome" is running then
+    tell application "Google Chrome"
+      repeat with w in windows
+        set idx to 0
+        repeat with t in tabs of w
+          set idx to idx + 1
+          if (URL of t as text) starts with baseUrl then
+            set URL of t to targetUrl
+            set active tab index of w to idx
+            set index of w to 1
+            activate
+            return "REUSED"
+          end if
+        end repeat
+      end repeat
+    end tell
+  end if
+  return ""
+end run
+APPLESCRIPT
+)"
+
+if [[ "$REUSED_TAB" != "REUSED" ]]; then
+  open "$TARGET_URL"
+fi

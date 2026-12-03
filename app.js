@@ -1778,6 +1778,17 @@ function renderActiveEntry() {
   const entrySym = sanitizeSymbol(entry.symbol || a.symbol || state.activeSymbol);
   const entryDec = entry.decimals ?? a.decimals ?? getDecimalsForSymbol(entrySym, a.detectedPrice);
 
+  const chartChips = (Array.isArray(entry.images) ? entry.images : [])
+    .map((img, idx) => {
+      if (!img || typeof img.thumbnail !== "string" || !img.thumbnail.startsWith("data:image/")) {
+        return "";
+      }
+      const lbl = img.timeframe || img.label || `Chart ${idx + 1}`;
+      return `<button type="button" class="pill pill-accent result-chart-chip" data-result-chart-idx="${idx}" title="Screenshot (${escapeHtml(lbl)}) in der Lightbox öffnen">🔍 ${escapeHtml(lbl)}</button>`;
+    })
+    .filter(Boolean)
+    .join("");
+
   el.resultBadges.innerHTML = `
     <span class="pill pill-silver">${escapeHtml(entrySym)}</span>
     ${isMultiScale ? `<span class="pill pill-accent">${escapeHtml(modeCfg.label)}</span>` : ""}
@@ -1786,6 +1797,7 @@ function renderActiveEntry() {
     ${deepBadge}
     ${entry.usedPreviousContext ? `<span class="pill pill-gold">Mit Kontext</span>` : ""}
     ${tfBadges}
+    ${chartChips}
   `;
 
   const durationStr =
@@ -2323,6 +2335,18 @@ function wireEventListeners() {
     const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(sym)}`;
     window.location.href = url;
     showToast(`Starte macOS Kurzbefehl „${name}“ (${sym})…`, "info");
+  });
+
+  // Screenshot-Chips direkt in den Analyse-Badges -> Lightbox öffnen
+  el.resultBadges.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-result-chart-idx]");
+    if (!chip) return;
+    const idx = Number(chip.getAttribute("data-result-chart-idx"));
+    const activeEntry = state.history.find((i) => i.id === state.activeEntryId);
+    const img = activeEntry?.images?.[idx];
+    if (img?.thumbnail) {
+      openLightbox(img.thumbnail, img.title || img.timeframe || img.label || "Screenshot");
+    }
   });
 
   // Angehängten Chart direkt im skalierbaren Popup öffnen

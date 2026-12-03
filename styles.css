@@ -2821,3 +2821,14 @@ kbd {
   opacity: 0.3;
   cursor: not-allowed;
 }
+
+.result-chart-chip {
+  cursor: pointer;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.result-chart-chip:hover {
+  background: rgba(56, 189, 248, 0.25);
+  transform: translateY(-1px);
+}

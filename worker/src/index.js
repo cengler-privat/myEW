@@ -811,7 +811,7 @@ export function normalizeAnalysis(raw, symbolOverride = null) {
 // Image Input Sanitization
 // ---------------------------------------------------------------------------
 
-const MAX_THUMBNAIL_CHARS = 180_000; // ~130 KB scharfes 720px-Popup-Bild für KV-Sync
+const MAX_THUMBNAIL_CHARS = 260_000; // ~190 KB scharfes Popup-Bild für KV-Sync (auch für Hochkant-Dual-Charts)
 
 export function parseIncomingImages(rawImages) {
   if (!Array.isArray(rawImages) || rawImages.length === 0) {
