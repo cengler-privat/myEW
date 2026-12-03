@@ -15,7 +15,7 @@
 const HISTORY_KEY = "history:items";
 const FAVORITES_KEY = "settings:favorites_v1";
 const MT_STATE_KEY = "mt:state_v1";
-const FF_CALENDAR_CACHE_KEY = "meta:ff_calendar_v1";
+const FF_CALENDAR_CACHE_KEY = "meta:ff_calendar_v2";
 const MODELS_CACHE_KEY = "meta:gemini_models_v2";
 const MODEL_HEALTH_KEY = "meta:gemini_model_health_v1";
 const LAST_MODEL_KEY_FAST = "meta:gemini_last_model_fast_v3";
@@ -2749,6 +2749,10 @@ function formatTvEventVal(val, unit, scale) {
   return `${s}${sc}${u}`;
 }
 
+// Strikt die echten ForexFactory-Rot-Termine für USD (ohne orange Events wie ISM, Michigan, JOLTs, Home Sales)
+const FF_RED_USD_EVENT_RE =
+  /\b(non[- ]?farm|payroll|unemployment rate|average hourly earnings|inflation rate|cpi|core pce|pce price|ppi|interest rate|fed chair|powell|fomc|gdp|retail sales)\b/i;
+
 async function fetchTradingViewUsdHighEvents(nowMs) {
   const { fromIso, toIso, nextWeekStartMs } = getThisAndNextWeekRangeUtc(nowMs);
   const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(
@@ -2773,7 +2777,13 @@ async function fetchTradingViewUsdHighEvents(nowMs) {
     const data = await res.json();
     const list = Array.isArray(data?.result) ? data.result : [];
     const events = list
-      .filter((ev) => Number(ev?.importance) === 1 && String(ev?.country || "").toUpperCase() === "US")
+      .filter((ev) => {
+        if (String(ev?.country || "").toUpperCase() !== "US") return false;
+        const title = String(ev?.title || "").trim();
+        if (!FF_RED_USD_EVENT_RE.test(title)) return false;
+        // Average Hourly Earnings hat bei TV manchmal importance=0, ist aber bei FF Rot
+        return Number(ev?.importance) === 1 || /average hourly earnings/i.test(title);
+      })
       .map((ev) => {
         const iso = String(ev.date || "").trim();
         const ms = Date.parse(iso) || 0;
