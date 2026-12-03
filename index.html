@@ -228,74 +228,28 @@
           </div>
         </section>
 
-        <!-- 1-Click Live Analysis Card (Clean & Focused) -->
-        <section id="intakeSection" class="card intake-card" aria-labelledby="intakeHeading">
-          <div class="intake-top-row">
-            <div class="title-with-tip">
-              <button
-                type="button"
-                id="toggleIntakeBtn"
-                class="section-toggle-btn"
-                aria-expanded="true"
-                aria-label="Analyse-Bereich ein- oder ausklappen"
-                title="Ein-/Ausklappen"
-              ><span class="section-chevron" aria-hidden="true">▾</span></button>
-              <h2 id="intakeHeading">XAGUSD Analyse</h2>
-              <button
-                type="button"
-                class="info-tip has-tooltip"
-                aria-label="Info zur Live-Analyse"
-                data-tooltip="Holt exakte XAGUSD-Spot-Kerzen + EMA 20/50, RSI(14), MACD & ATR direkt im Worker – kein Screenshot nötig. Optional per ⌘+V Croc-3.0-Charts ergänzen."
-              >ⓘ</button>
-            </div>
-
-            <div class="intake-top-right">
+        <!-- Kompakte 1-Zeilen-Aktionsleiste (Desktop: TV-Hybrid + Live-Check · Mobile: Live-Check) -->
+        <section id="intakeSection" class="card action-bar-card" aria-label="Analyse-Aktionen">
+          <div class="action-bar-inner">
+            <div class="action-bar-buttons">
               <button
                 type="button"
                 id="runMacShortcutBtn"
-                class="btn btn-ghost btn-sm desktop-only has-tooltip"
-                data-tooltip="Startet deinen macOS Kurzbefehl für den TradingView Dual-Chart-Screenshot."
+                class="btn btn-primary action-btn desktop-only has-tooltip"
+                data-tooltip="Startet deinen macOS Kurzbefehl: 15m+1h TradingView Croc-Screenshots + 6× Live-OHLC (Hybrid)."
               >
-                🖥 TV-Screenshot
+                🖥 TV-Hybrid
               </button>
-              <div id="aiDepthGroup" class="tv-tf-group" role="group" aria-label="Analyse-Tiefe">
-                <button
-                  type="button"
-                  class="tv-tf-btn active has-tooltip"
-                  data-ai-depth="fast"
-                  data-tooltip="Standard-Flash (~3–5 s, ohne Lite): ideal für schnelle Updates."
-                >⚡ Schnell</button>
-                <button
-                  type="button"
-                  class="tv-tf-btn has-tooltip"
-                  data-ai-depth="deep"
-                  data-tooltip="Gemini Pro + aktives EW-Reasoning (~10–20 s): tiefgehende Regelprüfung mit automatischem Flash-Fallback."
-                >🧠 Tief</button>
-              </div>
-              <label
-                class="compact-check has-tooltip"
-                for="useContextCheckbox"
-                id="contextTooltipWrap"
-                data-tooltip="Übernimmt die letzte XAGUSD-Analyse automatisch als Kontext für eine konsistente Fortführung."
-              >
-                <input type="checkbox" id="useContextCheckbox" checked />
-                <span>Kontext</span>
-              </label>
-              <span id="queueCountBadge" class="pill pill-muted hidden">0 Bilder</span>
-            </div>
-          </div>
-
-          <div id="intakeBody" class="card-collapsible-body">
-          <!-- Hidden legacy preview target (kept for tooltip sync) -->
-          <span id="contextPreviewText" class="sr-only"></span>
-
-          <!-- Primary 1-Click Live OHLC / Hybrid CTA (mit umlaufendem Conic-Gradient während Analyse + Stop-Button) -->
-          <div class="live-analyze-box">
-            <div class="live-analyze-row">
               <div id="liveAnalyzeRing" class="analyze-ring-wrap">
-                <button type="button" id="liveAnalyzeBtn" class="btn btn-primary btn-lg" disabled>
+                <button
+                  type="button"
+                  id="liveAnalyzeBtn"
+                  class="btn btn-secondary action-btn action-live-btn"
+                  disabled
+                  title="Schneller OHLC-only Check über alle 6 Timeframes (1m–1d)"
+                >
                   <span id="liveAnalyzeSpinner" class="spinner hidden" aria-hidden="true"></span>
-                  <span id="liveAnalyzeLabel">⚡ Live-Analyse XAGUSD</span>
+                  <span id="liveAnalyzeLabel">⚡ Live-Check</span>
                 </button>
               </div>
               <button
@@ -308,62 +262,38 @@
                 ⏹ Stop
               </button>
             </div>
-            <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
+
+            <div class="action-bar-meta">
+              <div id="aiDepthGroup" class="tv-tf-group" role="group" aria-label="Analyse-Tiefe">
+                <button
+                  type="button"
+                  class="tv-tf-btn active has-tooltip"
+                  data-ai-depth="fast"
+                  data-tooltip="Standard-Flash (~3–5 s): ideal für schnelle Updates."
+                >⚡ Schnell</button>
+                <button
+                  type="button"
+                  class="tv-tf-btn has-tooltip"
+                  data-ai-depth="deep"
+                  data-tooltip="Gemini Pro + aktives EW-Reasoning (~10–20 s): tiefgehende Regelprüfung mit Flash-Fallback."
+                >🧠 Tief</button>
+              </div>
+              <label
+                class="compact-check has-tooltip"
+                for="useContextCheckbox"
+                id="contextTooltipWrap"
+                data-tooltip="Übernimmt die letzte Analyse dieses Werts automatisch als Kontext."
+              >
+                <input type="checkbox" id="useContextCheckbox" checked />
+                <span>Kontext</span>
+              </label>
+            </div>
           </div>
 
-          <!-- Hidden File Inputs -->
-          <input type="file" id="fileInput" accept="image/*" multiple class="sr-only" />
-          <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr-only" />
+          <span id="contextPreviewText" class="sr-only"></span>
+          <div id="liveErrorBox" class="status-box err hidden" role="alert"></div>
 
-          <!-- Optional Screenshot / Croc 3.0 & Note Drawer (collapsed by default) -->
-          <details id="optionalIntakeDrawer" class="optional-drawer">
-            <summary class="optional-drawer-summary">
-              <span>📸 Optional: Croc-3.0-Screenshot &amp; Notiz</span>
-              <span class="optional-drawer-hint">⌘+V jederzeit möglich</span>
-            </summary>
-
-            <div class="optional-drawer-body">
-              <div class="field-group">
-                <input
-                  type="text"
-                  id="noteInput"
-                  class="input"
-                  maxlength="400"
-                  placeholder="Optionale Notiz (z. B. Fokus auf Welle 4 oder Croc-Signal)…"
-                />
-              </div>
-
-              <!-- Genau 2 klare Screenshot-Aktionen + optionaler Mac-Kurzbefehl -->
-              <div class="screenshot-two-btns">
-                <button
-                  type="button"
-                  id="pastePureBtn"
-                  class="btn btn-secondary has-tooltip"
-                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und analysiert nur das Bild (ohne Live-OHLC)."
-                >
-                  📋 Letzten Screenshot (Pur)
-                </button>
-                <button
-                  type="button"
-                  id="pasteHybridBtn"
-                  class="btn btn-primary has-tooltip"
-                  data-tooltip="Fügt den letzten Screenshot aus der Zwischenablage ein und reichert ihn mit exakten XAGUSD Live-Daten an. Tipp: ⌘+V startet dies sofort!"
-                >
-                  ⚡ Letzten Screenshot + Live-Daten
-                </button>
-              </div>
-
-              <!-- Angehängter Chart: direkt hier im skalierbaren Popup anzeigen -->
-              <div id="attachedChartBar" class="attached-chart-bar hidden">
-                <button type="button" id="previewAttachedChartBtn" class="btn btn-ghost btn-sm">
-                  🔍 <span id="attachedChartLabel">Angehängten Chart anzeigen</span>
-                </button>
-                <button type="button" id="clearQueueBtn" class="btn-icon" title="Angehängten Chart entfernen" aria-label="Entfernen">✕</button>
-              </div>
-            </div>
-          </details>
-
-          <!-- Zuklappbares Debug-Log direkt unter Croc-3.0-Drawer (nur sichtbar wenn im Setup aktiv) -->
+          <!-- Zuklappbares Debug-Log (nur sichtbar wenn in Einstellungen aktiv) -->
           <details id="debugLogPanel" class="optional-drawer debug-drawer hidden">
             <summary class="optional-drawer-summary">
               <span>🐞 Debug-Log</span>
@@ -377,7 +307,6 @@
               <pre id="debugLogOutput" class="debug-log-output">Noch keine Log-Einträge.</pre>
             </div>
           </details>
-          </div>
         </section>
 
         <!-- Analysis Result Card -->

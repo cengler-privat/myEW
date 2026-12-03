@@ -2890,3 +2890,72 @@ kbd {
     display: none !important;
   }
 }
+
+/* -------------------------------------------------------------------------
+   Kompakte 1-Zeilen-Aktionsleiste (Desktop: TV-Hybrid + Live-Check · Mobile: Live-Check)
+   ------------------------------------------------------------------------- */
+.action-bar-card {
+  padding: 10px 12px;
+}
+
+.action-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.action-bar-buttons {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.action-bar-buttons .analyze-ring-wrap {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.action-btn {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 0.9rem;
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+}
+
+.action-bar-buttons > .action-btn {
+  flex: 1 1 140px;
+}
+
+.action-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.action-bar-card .status-box:not(.hidden) {
+  margin-top: 8px;
+}
+
+.action-bar-card .debug-drawer:not(.hidden) {
+  margin-top: 10px;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .action-live-btn {
+    background: linear-gradient(135deg, var(--accent-strong), #0284c7);
+    border-color: transparent;
+    color: #f8fafc;
+    box-shadow: 0 6px 18px rgba(14, 165, 233, 0.25);
+  }
+  .action-bar-meta {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

@@ -138,24 +138,10 @@ const el = {
   tvResizeHandle: document.getElementById("tvResizeHandle"),
 
   intakeSection: document.getElementById("intakeSection"),
-  toggleIntakeBtn: document.getElementById("toggleIntakeBtn"),
-  intakeBody: document.getElementById("intakeBody"),
-  intakeHeading: document.getElementById("intakeHeading"),
-  fileInput: document.getElementById("fileInput"),
-  cameraInput: document.getElementById("cameraInput"),
-  pastePureBtn: document.getElementById("pastePureBtn"),
-  pasteHybridBtn: document.getElementById("pasteHybridBtn"),
   runMacShortcutBtn: document.getElementById("runMacShortcutBtn"),
-  attachedChartBar: document.getElementById("attachedChartBar"),
-  previewAttachedChartBtn: document.getElementById("previewAttachedChartBtn"),
-  attachedChartLabel: document.getElementById("attachedChartLabel"),
-  clearQueueBtn: document.getElementById("clearQueueBtn"),
-  queueCountBadge: document.getElementById("queueCountBadge"),
-  noteInput: document.getElementById("noteInput"),
   useContextCheckbox: document.getElementById("useContextCheckbox"),
   contextTooltipWrap: document.getElementById("contextTooltipWrap"),
   contextPreviewText: document.getElementById("contextPreviewText"),
-  optionalIntakeDrawer: document.getElementById("optionalIntakeDrawer"),
   aiDepthGroup: document.getElementById("aiDepthGroup"),
   liveModeGroup: document.getElementById("liveModeGroup"),
   liveAnalyzeRing: document.getElementById("liveAnalyzeRing"),
@@ -555,13 +541,6 @@ function applySectionCollapseUI() {
     el.toggleLiveChartBtn.title = state.tvCollapsed ? "Live-Chart ausklappen" : "Live-Chart einklappen";
   }
 
-  if (el.intakeSection && el.intakeBody && el.toggleIntakeBtn) {
-    el.intakeSection.classList.toggle("is-collapsed", state.intakeCollapsed);
-    el.intakeBody.classList.toggle("hidden", state.intakeCollapsed);
-    el.toggleIntakeBtn.setAttribute("aria-expanded", String(!state.intakeCollapsed));
-    el.toggleIntakeBtn.title = state.intakeCollapsed ? "Analyse-Bereich ausklappen" : "Analyse-Bereich einklappen";
-  }
-
   if (el.resultSection && el.resultBody && el.toggleResultBtn) {
     el.resultSection.classList.toggle("is-collapsed", state.resultCollapsed);
     el.resultBody.classList.toggle("hidden", state.resultCollapsed);
@@ -692,29 +671,6 @@ async function addFilesToQueue(fileList, source = "pwa") {
 }
 
 function renderQueue() {
-  const count = state.queue.length;
-  el.queueCountBadge.textContent = count === 1 ? "1 Bild" : `${count} Bilder`;
-  el.queueCountBadge.className = count > 0 ? "pill pill-accent" : "pill pill-muted hidden";
-
-  // Im Drawer anzeigen, wenn ein Screenshot angehängt ist ODER die aktive Analyse einen Chart enthält
-  const activeEntry = state.history.find((i) => i.id === state.activeEntryId);
-  const activeChart = activeEntry?.images?.find((i) => i.thumbnail);
-
-  if (count > 0) {
-    el.attachedChartBar.classList.remove("hidden");
-    el.clearQueueBtn.classList.remove("hidden");
-    el.attachedChartLabel.textContent =
-      count === 1 ? "Angehängten Chart anzeigen" : `Angehängte Charts anzeigen (${count})`;
-    if (el.optionalIntakeDrawer) el.optionalIntakeDrawer.open = true;
-  } else if (activeChart) {
-    el.attachedChartBar.classList.remove("hidden");
-    el.clearQueueBtn.classList.add("hidden");
-    el.attachedChartLabel.textContent = `Chart der Analyse anzeigen (${activeChart.timeframe || activeChart.label || "Chart"})`;
-  } else {
-    el.attachedChartBar.classList.add("hidden");
-    el.clearQueueBtn.classList.add("hidden");
-  }
-
   updateAnalyzeButtonState();
 }
 
@@ -798,20 +754,14 @@ function updateAnalyzeButtonState() {
       ? ` · ${formatElapsedMs(Date.now() - state.analyzeStartedAt)}`
       : "";
     el.liveAnalyzeLabel.textContent =
-      state.aiDepth === "deep"
-        ? `Tief-Analyse läuft${elapsed}`
-        : qLen > 0
-        ? `Hybrid-Analyse läuft${elapsed}`
-        : `Live-Analyse läuft${elapsed}`;
+      qLen > 0
+        ? `Hybrid läuft${elapsed}`
+        : `Live-Check${elapsed}`;
   } else if (qLen > 0) {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid-Analyse ${state.activeSymbol} + ${qLen} Chart`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Hybrid + ${qLen} Chart`;
   } else {
-    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Analyse ${state.activeSymbol}`;
+    el.liveAnalyzeLabel.textContent = `${depthPrefix} Live-Check`;
   }
-
-  // Die 2 Screenshot-Buttons im Drawer aktivieren/deaktivieren
-  el.pastePureBtn.disabled = !configured || state.isAnalyzing;
-  el.pasteHybridBtn.disabled = !configured || state.isAnalyzing || remainingMs > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -847,21 +797,19 @@ async function consumeSharedPayload() {
       tx.oncomplete = () => db.close();
     });
 
-    if (!payload) return;
-
-    const noteParts = [payload.title, payload.text].filter(Boolean);
-    if (noteParts.length > 0 && !el.noteInput.value.trim()) {
-      el.noteInput.value = noteParts.join(" – ").slice(0, 400);
-    }
+    if (!payload) return false;
 
     if (Array.isArray(payload.files) && payload.files.length > 0) {
       const blobs = payload.files.map(
         (f) => new File([f.buffer], f.name || "shared-chart.jpg", { type: f.type || "image/jpeg" })
       );
       await addFilesToQueue(blobs, "share-target");
+      return state.queue.length > 0;
     }
+    return false;
   } catch (err) {
     console.error("Share-Target handoff failed:", err);
+    return false;
   }
 }
 
@@ -1112,7 +1060,6 @@ function updateSymbolUI() {
   if (el.activeSymbolText) el.activeSymbolText.textContent = sym;
   document.title = `${sym} · EW & Fibo Pilot`;
   if (el.liveChartHeading) el.liveChartHeading.textContent = `Live-Chart (${sym})`;
-  if (el.intakeHeading) el.intakeHeading.textContent = `${sym} Analyse`;
   if (el.resultPriceSymbol) el.resultPriceSymbol.textContent = sym;
   if (el.emptyResultTitle) el.emptyResultTitle.textContent = `Bereit für deine ${sym}-Analyse`;
   if (el.chatHeading) el.chatHeading.textContent = `${sym} KI-Chat`;
@@ -1464,7 +1411,7 @@ async function runLiveAnalysis() {
         label: item.label,
       })),
       previousContext: buildPreviousContextPayload(),
-      note: el.noteInput.value.trim(),
+      note: "",
     };
 
     appendDebugLog("POST /analyze-live → Request", {
@@ -1494,7 +1441,6 @@ async function runLiveAnalysis() {
       state.history = [data.entry, ...state.history.filter((i) => i.id !== data.entry.id)];
       state.activeEntryId = data.entry.id;
       state.queue = [];
-      el.noteInput.value = "";
       renderQueue();
       renderHistory();
       renderActiveEntry();
@@ -1559,7 +1505,7 @@ async function runAnalysis() {
         label: item.label,
       })),
       previousContext: buildPreviousContextPayload(),
-      note: el.noteInput.value.trim(),
+      note: "",
       aiDepth: state.aiDepth,
       debug: state.debugMode,
       source: hasShareTargetImage ? "share-target" : "pwa",
@@ -1590,7 +1536,6 @@ async function runAnalysis() {
       state.history = [data.entry, ...state.history.filter((i) => i.id !== data.entry.id)];
       state.activeEntryId = data.entry.id;
       state.queue = [];
-      el.noteInput.value = "";
       renderQueue();
       renderHistory();
       renderActiveEntry();
@@ -2310,21 +2255,6 @@ async function loadLatestClipboardScreenshot() {
 }
 
 function wireEventListeners() {
-  // Hidden file inputs (z. B. für Share-Target / Fallback)
-  el.fileInput.addEventListener("change", async (e) => {
-    if (e.target.files?.length) {
-      await addFilesToQueue(e.target.files, "pwa");
-      e.target.value = "";
-    }
-  });
-
-  el.cameraInput.addEventListener("change", async (e) => {
-    if (e.target.files?.length) {
-      await addFilesToQueue(e.target.files, "pwa");
-      e.target.value = "";
-    }
-  });
-
   // Global Clipboard Paste (Strg/Cmd+V) -> startet direkt Screenshot + Live-Analyse
   window.addEventListener("paste", async (e) => {
     const items = Array.from(e.clipboardData?.items || []);
@@ -2338,36 +2268,16 @@ function wireEventListeners() {
       state.queue = [];
       await addFilesToQueue(imageFiles, "pwa");
       if (state.queue.length > 0 && isConfigured() && !state.isAnalyzing) {
-        if (getLiveCooldownRemainingMs() > 0) {
-          showToast(
-            `Screenshot bereit – Cooldown läuft noch (${formatCountdown(
-              getLiveCooldownRemainingMs()
-            )}).`,
-            "info"
-          );
-        } else {
-          await runLiveAnalysis();
-        }
+        await runLiveAnalysis();
       }
     }
-  });
-
-  // 2 klare Screenshot-Buttons: Pur vs. mit Live-Daten anreichern
-  el.pastePureBtn.addEventListener("click", async () => {
-    const ok = await loadLatestClipboardScreenshot();
-    if (ok) await runAnalysis();
-  });
-
-  el.pasteHybridBtn.addEventListener("click", async () => {
-    const ok = await loadLatestClipboardScreenshot();
-    if (ok) await runLiveAnalysis();
   });
 
   // macOS Kurzbefehl direkt über shortcuts:// URL-Scheme starten
   el.runMacShortcutBtn.addEventListener("click", () => {
     const name = String(state.macShortcutName || "").trim();
     if (!name) {
-      showToast("Bitte zuerst den Kurzbefehl-Namen in ⚙ Setup eintragen.", "err");
+      showToast("Bitte zuerst den Kurzbefehl-Namen in ⚙ Einstellungen eintragen.", "err");
       openSettingsModal();
       return;
     }
@@ -2387,25 +2297,6 @@ function wireEventListeners() {
     if (img?.thumbnail) {
       openLightbox(img.thumbnail, img.title || img.timeframe || img.label || "Screenshot");
     }
-  });
-
-  // Angehängten Chart direkt im skalierbaren Popup öffnen
-  el.previewAttachedChartBtn.addEventListener("click", () => {
-    if (state.queue.length > 0) {
-      const latest = state.queue[state.queue.length - 1];
-      openLightbox(latest.dataUrl, latest.title || latest.label || "Angehängter Chart");
-      return;
-    }
-    const activeEntry = state.history.find((i) => i.id === state.activeEntryId);
-    const activeChart = activeEntry?.images?.find((i) => i.thumbnail);
-    if (activeChart) {
-      openLightbox(activeChart.thumbnail, activeChart.title || activeChart.timeframe || "Chart");
-    }
-  });
-
-  el.clearQueueBtn.addEventListener("click", () => {
-    state.queue = [];
-    renderQueue();
   });
 
   // Context Checkbox
@@ -2769,12 +2660,6 @@ function wireEventListeners() {
     saveSettings();
     applySectionCollapseUI();
     renderTradingViewWidget();
-  });
-
-  el.toggleIntakeBtn.addEventListener("click", () => {
-    state.intakeCollapsed = !state.intakeCollapsed;
-    saveSettings();
-    applySectionCollapseUI();
   });
 
   el.toggleResultBtn.addEventListener("click", () => {
@@ -3723,8 +3608,9 @@ async function init() {
   const hasShared = params.get("shared") === "1";
   const targetEntryId = params.get("entry");
 
+  let sharedImageReady = false;
   if (hasShared) {
-    await consumeSharedPayload();
+    sharedImageReady = await consumeSharedPayload();
   }
 
   if (hasShared || targetEntryId) {
@@ -3737,6 +3623,11 @@ async function init() {
   if (isConfigured()) {
     startHeaderPriceTicker();
     await syncHistory(targetEntryId);
+    // Teilen-Modus (z. B. aus TradingView am Smartphone) -> sofort automatisch Hybrid-Analyse starten
+    if (sharedImageReady && state.queue.length > 0 && !state.isAnalyzing) {
+      showToast(`Geteilter Screenshot empfangen – starte ${state.activeSymbol} Hybrid-Analyse…`, "info");
+      await runLiveAnalysis();
+    }
   }
 
   // Relative Altersangaben im Verlauf minütlich frisch halten
