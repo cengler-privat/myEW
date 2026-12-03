@@ -46,7 +46,7 @@ const state = {
   tvInterval: "60",
   tvHeight: 600,
   tvCollapsed: false,
-  intakeCollapsed: false,
+  intakeCollapsed: true,
   resultCollapsed: false,
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"

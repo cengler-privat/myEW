@@ -2884,3 +2884,9 @@ kbd {
 .card.is-collapsed .result-header {
   margin-bottom: 0;
 }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .desktop-only {
+    display: none !important;
+  }
+}
