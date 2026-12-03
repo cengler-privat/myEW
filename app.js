@@ -1177,14 +1177,24 @@ function renderMarketInfoBlock() {
   el.infoBody.innerHTML = groupsHtml;
 }
 
-async function syncMt5State() {
+async function syncMt5State(requestFresh = false) {
   if (!isConfigured() || !state.mt5Enabled) return;
   try {
-    const data = await apiFetch("/mt-state", { method: "GET" });
+    const path = requestFresh ? "/mt-state?refresh=1" : "/mt-state";
+    const data = await apiFetch(path, { method: "GET" });
     if (data && data.ok) {
       state.mt5State = data;
       renderMt5PositionsBar();
       updateEwChartOverlays();
+    }
+    // Wenn ein frischer On-Demand-Abruf angefordert wurde, kurz nach dem MT5-Ping (6s & 17s) nachladen
+    if (requestFresh) {
+      setTimeout(() => {
+        if (!document.hidden && isConfigured() && state.mt5Enabled) syncMt5State(false);
+      }, 6_000);
+      setTimeout(() => {
+        if (!document.hidden && isConfigured() && state.mt5Enabled) syncMt5State(false);
+      }, 17_000);
     }
   } catch {
     // MT5-Sync-Fehler blockiert die App nicht
@@ -1475,7 +1485,10 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Frei</span><strong class="mt5-kpi-val ${fmClass}">${escapeHtml(formatMoney(fm, curr))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
-      ${ageStr ? `<span class="mt5-sync-age">MT5 ${escapeHtml(ageStr)}</span>` : ""}
+      <span class="mt5-sync-age">
+        ${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}
+        <button type="button" class="btn-icon" data-mt5-refresh="1" title="Aktuelle MT5-Daten jetzt anfordern" aria-label="MT5 aktualisieren" style="padding:1px 5px;font-size:0.78rem;">↻</button>
+      </span>
     </div>
     ${silverRowHtml}
   `;
@@ -1613,12 +1626,8 @@ function startMt5Polling() {
     state.mt5TimerId = null;
   }
   if (!isConfigured() || !state.mt5Enabled) return;
-  syncMt5State();
-  state.mt5TimerId = setInterval(() => {
-    if (!document.hidden && isConfigured() && state.mt5Enabled) {
-      syncMt5State();
-    }
-  }, 15_000);
+  // On-Demand statt 15s-Dauer-Polling: beim Öffnen einmal frisch anfordern
+  syncMt5State(true);
 }
 
 async function syncFavorites() {
@@ -3534,6 +3543,22 @@ function wireEventListeners() {
     state.mt5Collapsed = !state.mt5Collapsed;
     saveSettings();
     applySectionCollapseUI();
+  });
+
+  // Manueller On-Demand Refresh im MT5-Header
+  el.mt5HeaderSummary.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mt5-refresh]");
+    if (!btn) return;
+    e.stopPropagation();
+    showToast("Fordere aktuelle MT5-Daten an…", "info");
+    syncMt5State(true);
+  });
+
+  // Beim Zurückkehren in die App einmalig frische MT5-Daten anfordern
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && isConfigured() && state.mt5Enabled) {
+      syncMt5State(true);
+    }
   });
 
   el.toggleInfoBtn.addEventListener("click", () => {

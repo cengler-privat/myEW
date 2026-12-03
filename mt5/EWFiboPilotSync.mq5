@@ -10,14 +10,34 @@
 
 input string InpWorkerUrl      = "https://silber-ew-fibo-pilot.cf-5a7.workers.dev/mt-state";
 input string InpAppToken       = "";       // Dein X-App-Token aus den PWA-Einstellungen
-input int    InpIntervalSec    = 10;       // Sync-Intervall in Sekunden
-input int    InpHeartbeatSec   = 60;       // Spätestens alle X Sekunden Heartbeat senden
+input int    InpPingSec        = 15;       // On-Demand-Check Intervall (0 KV-Kosten)
+input int    InpIdleSyncSec    = 3600;     // Ruhe-Sync ohne App-Anfrage (Standard: 1x pro Stunde)
 input bool   InpIncludeAccount = true;     // Balance/Equity/PnL mitsenden (ohne Kontonummer)
 input int    InpTimeoutMs      = 8000;     // WebRequest Timeout in ms
 
 string   g_lastPayload   = "";
 datetime g_lastSentAt    = 0;
 bool     g_tradeDirty    = false;
+
+string GetPingUrl()
+{
+   string u = InpWorkerUrl;
+   StringReplace(u, "/mt-state", "/mt-ping");
+   return u;
+}
+
+bool CheckRefreshRequested()
+{
+   if(StringLen(InpAppToken) == 0) return false;
+   uchar emptyData[];
+   uchar resultData[];
+   string resultHeaders;
+   string headers = "X-App-Token: " + InpAppToken + "\r\n";
+   int code = WebRequest("GET", GetPingUrl(), headers, 4000, emptyData, resultData, resultHeaders);
+   if(code < 200 || code >= 300) return false;
+   string body = CharArrayToString(resultData, 0, WHOLE_ARRAY, CP_UTF8);
+   return (StringFind(body, "\"refreshNeeded\":true") >= 0);
+}
 
 //+------------------------------------------------------------------+
 //| JSON-String sicher escapen                                       |
@@ -172,10 +192,13 @@ void SyncNow(bool force)
 
    string payload = BuildPayloadJson();
    datetime now = TimeLocal();
-   bool heartbeatDue = (now - g_lastSentAt) >= MathMax(15, InpHeartbeatSec);
+   bool idleDue = (now - g_lastSentAt) >= MathMax(300, InpIdleSyncSec);
 
-   if(!force && !g_tradeDirty && payload == g_lastPayload && !heartbeatDue)
-      return;
+   if(!force && !g_tradeDirty && !idleDue)
+   {
+      if(!CheckRefreshRequested())
+         return;
+   }
 
    uchar postData[];
    int len = StringToCharArray(payload, postData, 0, WHOLE_ARRAY, CP_UTF8);
@@ -222,9 +245,9 @@ void SyncNow(bool force)
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   int sec = MathMax(3, InpIntervalSec);
+   int sec = MathMax(5, InpPingSec);
    EventSetTimer(sec);
-   Print("[EWFiboPilotSync] Gestartet (Read-Only, Intervall ", sec, "s). Ziel: ", InpWorkerUrl);
+   Print("[EWFiboPilotSync] On-Demand Modus gestartet (Ping ", sec, "s, Ruhe-Sync ", InpIdleSyncSec, "s). Ziel: ", InpWorkerUrl);
    SyncNow(true);
    return(INIT_SUCCEEDED);
 }

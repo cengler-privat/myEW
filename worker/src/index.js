@@ -50,8 +50,9 @@ const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;          // 15 Min bei HTTP 429 (adapt
 const OVERLOAD_COOLDOWN_MS = 3 * 60 * 1000;        // 3 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
-let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0 };
-const MT_KV_WRITE_INTERVAL_MS = 10 * 60 * 1000; // KV-Write max. alle 10 Min (außer bei echter Trade-/SL-/TP-Änderung)
+let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0 };
+let memoryMtRefreshRequestedAt = 0; // reines RAM-Signal für On-Demand MT5-Sync (0 KV-Vorgänge)
+const MT_KV_WRITE_INTERVAL_MS = 60 * 60 * 1000; // KV-Write max. 1x pro Stunde (außer bei echter Trade-/SL-/TP-Änderung)
 let memoryFfCalendarCache = { fetchedAt: 0, data: null };
 const FF_CALENDAR_TTL_MS = 30 * 60 * 1000; // 30 Minuten Cache für ForexFactory-Kalender
 const OHLC_CACHE_TTL_MS = 20_000;   // 20 Sekunden Cache pro Timeframe
@@ -2512,7 +2513,17 @@ async function formatMtContextForSymbol(env, symbol) {
   )}\nBerücksichtige diese echten offenen Positionen (Entry, SL, TP) kurz bei Invalidierungs- und Risiko-Hinweisen.\n`;
 }
 
+async function handleGetMtPing(request, env) {
+  const refreshNeeded = memoryMtRefreshRequestedAt > (memoryMtState.lastPushAt || 0);
+  return jsonResponse({ ok: true, refreshNeeded }, 200, request, env);
+}
+
 async function handleGetMtState(request, env) {
+  // App ist aktiv -> dem MT5-EA per RAM-Flag signalisieren, frische Daten zu schicken (0 KV-Writes)
+  const reqUrl = new URL(request.url);
+  if (reqUrl.searchParams.get("refresh") === "1" || !memoryMtState.data) {
+    memoryMtRefreshRequestedAt = Date.now();
+  }
   try {
     const state = await loadMtState(env);
     if (!state) {
@@ -2636,6 +2647,7 @@ async function handlePostMtState(request, env) {
 
   memoryMtState.data = payload;
   memoryMtState.structureSig = nextSig;
+  memoryMtState.lastPushAt = now;
 
   try {
     if (shouldPersistKv) {
@@ -2999,6 +3011,10 @@ export default {
 
     if (request.method === "PUT" && pathname === "/favorites") {
       return handlePutFavorites(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/mt-ping") {
+      return handleGetMtPing(request, env);
     }
 
     if (request.method === "GET" && pathname === "/mt-state") {
