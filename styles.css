@@ -3286,3 +3286,228 @@ kbd {
   color: var(--text-muted);
   font-size: 0.7rem;
 }
+
+/* -------------------------------------------------------------------------
+   MT5-Daten Block (Header KPIs, Silber L/S Ratio, Break-Even & Symbol-Gruppen)
+   ------------------------------------------------------------------------- */
+.mt5-card {
+  padding: 12px 14px;
+}
+
+.mt5-header-summary {
+  padding-left: 18px;
+  padding-right: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mt5-kpi-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.mt5-kpi {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 0.8rem;
+}
+
+.mt5-kpi-label {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mt5-kpi-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.mt5-kpi-val.ok { color: var(--bull); }
+.mt5-kpi-val.warn { color: var(--gold); }
+.mt5-kpi-val.danger { color: var(--bear); }
+
+.mt5-ratio-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(35, 48, 70, 0.7);
+  font-size: 0.78rem;
+}
+
+.mt5-ratio-bar {
+  flex: 1 1 120px;
+  min-width: 90px;
+  max-width: 240px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.75);
+  overflow: hidden;
+  display: flex;
+}
+
+.mt5-ratio-bar-long {
+  height: 100%;
+  background: var(--bull);
+  transition: width 0.25s ease;
+}
+
+.mt5-ls-long {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--bull);
+}
+
+.mt5-ls-short {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--bear);
+}
+
+.mt5-be-pill {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.76rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  cursor: help;
+}
+
+.mt5-body {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mt5-sym-group {
+  background: #0b1220;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.mt5-sym-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(17, 24, 39, 0.75);
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+.mt5-sym-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mt5-sym-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mt5-sym-caret {
+  display: inline-block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  transition: transform 0.16s ease;
+}
+
+.mt5-sym-group:not([open]) .mt5-sym-caret {
+  transform: rotate(-90deg);
+}
+
+.mt5-sym-code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.86rem;
+  color: var(--silver);
+}
+
+.mt5-sym-summary-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.mt5-pos-table-wrap {
+  overflow-x: auto;
+}
+
+.mt5-pos-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.mt5-pos-table th {
+  text-align: left;
+  padding: 5px 8px;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.mt5-pos-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(35, 48, 70, 0.45);
+  white-space: nowrap;
+}
+
+.mt5-pos-table tr:last-child td {
+  border-bottom: none;
+}
+
+.mt5-pos-table th.num,
+.mt5-pos-table td.num {
+  text-align: right;
+}
+
+.mt5-dir-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  font-weight: 800;
+  font-size: 0.72rem;
+}
+
+.mt5-dir-badge.long {
+  background: rgba(16, 185, 129, 0.18);
+  color: var(--bull);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.mt5-dir-badge.short {
+  background: rgba(244, 63, 94, 0.18);
+  color: var(--bear);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}

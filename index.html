@@ -221,8 +221,30 @@
 
     <!-- Main Content Grid -->
     <main class="main-grid">
-      <!-- Verschiebbare Haupt-Blöcke (Default: Analyse -> Chart) -->
+      <!-- Verschiebbare Haupt-Blöcke (Default: MT5 -> Analyse -> Chart) -->
       <div id="primaryCol" class="primary-col">
+        <!-- 0. MT5-Daten Block (einklappbar & verschiebbar, Default collapsed) -->
+        <section id="mt5Section" class="card mt5-card block-card layout-block hidden" data-block-id="mt5" aria-label="MetaTrader 5 Positionen">
+          <button
+            type="button"
+            id="toggleMt5Btn"
+            class="block-corner-toggle"
+            aria-expanded="false"
+            aria-label="MT5-Details ein- oder ausklappen"
+            title="MT5-Details ein-/ausklappen"
+          ><span class="section-chevron" aria-hidden="true">▾</span></button>
+          <button
+            type="button"
+            class="block-drag-handle block-corner-drag"
+            data-drag-block="mt5"
+            title="Block ziehen zum Verschieben"
+            aria-label="MT5-Block verschieben"
+          >⠿</button>
+
+          <div id="mt5HeaderSummary" class="mt5-header-summary"></div>
+          <div id="mt5Body" class="card-collapsible-body mt5-body hidden"></div>
+        </section>
+
         <!-- 1. Analyse-Ergebnis Block -->
         <div id="resultBlockWrap" class="layout-block" data-block-id="result">
           <section id="resultSection" class="card result-card block-card hidden" aria-live="polite">
@@ -359,9 +381,6 @@
             </div>
             <div id="ewLiveDistance" class="ew-live-distance muted-sm">Lade XAGUSD Live-Kerzen…</div>
           </div>
-
-          <!-- Kompakte MT5-Positions-Leiste (nur sichtbar, wenn offene Positionen/Orders für das aktive Symbol existieren) -->
-          <div id="mt5PositionsBar" class="mt5-positions-bar hidden"></div>
 
           <div id="tvWidgetWrap" class="tv-widget-wrap">
             <div id="ewChartContainer" class="ew-chart-frame"></div>

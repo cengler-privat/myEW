@@ -23,7 +23,7 @@ const DEFAULT_FAVORITES = [
   { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
   { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
 ];
-const DEFAULT_BLOCK_ORDER = ["result", "chart"];
+const DEFAULT_BLOCK_ORDER = ["mt5", "result", "chart"];
 const LIVE_MODES = {
   intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
   standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
@@ -49,6 +49,8 @@ const state = {
   tvCollapsed: false,
   intakeCollapsed: true,
   resultCollapsed: false,
+  mt5Collapsed: true,
+  mt5OpenSymbols: new Set(),
   blockOrder: [...DEFAULT_BLOCK_ORDER],
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
@@ -144,7 +146,10 @@ const el = {
   ewShowEma: document.getElementById("ewShowEma"),
   ewShowMt5Wrap: document.getElementById("ewShowMt5Wrap"),
   ewShowMt5: document.getElementById("ewShowMt5"),
-  mt5PositionsBar: document.getElementById("mt5PositionsBar"),
+  mt5Section: document.getElementById("mt5Section"),
+  toggleMt5Btn: document.getElementById("toggleMt5Btn"),
+  mt5HeaderSummary: document.getElementById("mt5HeaderSummary"),
+  mt5Body: document.getElementById("mt5Body"),
   ewLiveDistance: document.getElementById("ewLiveDistance"),
   tvWidgetWrap: document.getElementById("tvWidgetWrap"),
   ewChartContainer: document.getElementById("ewChartContainer"),
@@ -467,6 +472,9 @@ function loadSettings() {
     if (typeof parsed.resultCollapsed === "boolean") {
       state.resultCollapsed = parsed.resultCollapsed;
     }
+    if (typeof parsed.mt5Collapsed === "boolean") {
+      state.mt5Collapsed = parsed.mt5Collapsed;
+    }
     if (Array.isArray(parsed.blockOrder)) {
       const valid = parsed.blockOrder.filter((id) => DEFAULT_BLOCK_ORDER.includes(id));
       for (const id of DEFAULT_BLOCK_ORDER) {
@@ -524,6 +532,7 @@ function saveSettings() {
       tvCollapsed: state.tvCollapsed,
       intakeCollapsed: state.intakeCollapsed,
       resultCollapsed: state.resultCollapsed,
+      mt5Collapsed: state.mt5Collapsed,
       blockOrder: state.blockOrder,
       chartMode: state.chartMode,
       liveMode: state.liveMode,
@@ -670,6 +679,13 @@ function applySectionCollapseUI() {
     el.resultBody.classList.toggle("hidden", state.resultCollapsed);
     el.toggleResultBtn.setAttribute("aria-expanded", String(!state.resultCollapsed));
     el.toggleResultBtn.title = state.resultCollapsed ? "Analyse-Ergebnis ausklappen" : "Analyse-Ergebnis einklappen";
+  }
+
+  if (el.mt5Section && el.mt5Body && el.toggleMt5Btn) {
+    el.mt5Section.classList.toggle("is-collapsed", state.mt5Collapsed);
+    el.mt5Body.classList.toggle("hidden", state.mt5Collapsed);
+    el.toggleMt5Btn.setAttribute("aria-expanded", String(!state.mt5Collapsed));
+    el.toggleMt5Btn.title = state.mt5Collapsed ? "MT5-Details ausklappen" : "MT5-Details einklappen";
   }
 }
 
@@ -1021,6 +1037,137 @@ function getActiveMt5ForSymbol(symbol = state.activeSymbol) {
   };
 }
 
+function formatMoney(val, currency = "EUR", showSign = false) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "—";
+  const sign = showSign && num > 0 ? "+" : "";
+  const formatted = new Intl.NumberFormat("de-DE", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: Math.abs(num) >= 1000 ? 0 : 2,
+  }).format(num);
+  const sym = currency === "EUR" ? "€" : currency === "USD" ? "$" : currency || "";
+  return `${sign}${formatted}${sym ? ` ${sym}` : ""}`;
+}
+
+function formatMt5Age(openTimeStr) {
+  if (!openTimeStr) return "—";
+  const iso = String(openTimeStr).trim().replace(/^(\d{4})\.(\d{2})\.(\d{2})\s+/, "$1-$2-$3T") + "Z";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "—";
+  const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 48) return `${diffH}h`;
+  const diffD = Math.floor(diffH / 24);
+  return `${diffD}d`;
+}
+
+function computeMt5SymbolStats(symbol, positions) {
+  let longVol = 0;
+  let shortVol = 0;
+  let totalProfit = 0;
+  let totalSwap = 0;
+  let kNum = 0;
+  let kDen = 0;
+  let curPrice = null;
+
+  for (const p of positions) {
+    const vol = Number(p.volume || 0);
+    const isBuy = p.type === "BUY";
+    if (isBuy) longVol += vol;
+    else shortVol += vol;
+
+    const prof = Number(p.profit || 0);
+    const swap = Number(p.swap || 0);
+    totalProfit += prof;
+    totalSwap += swap;
+
+    const op = Number(p.openPrice);
+    const cp = Number(p.currentPrice);
+    if (Number.isFinite(cp) && cp > 0) curPrice = cp;
+    if (Number.isFinite(op) && Number.isFinite(cp) && vol > 0 && Math.abs(cp - op) > 1e-6) {
+      kNum += Math.abs(prof);
+      kDen += vol * Math.abs(cp - op);
+    }
+  }
+
+  const totalVol = longVol + shortVol;
+  const netVol = longVol - shortVol;
+  const longPct = totalVol > 0 ? Math.round((longVol / totalVol) * 100) : 0;
+  const shortPct = totalVol > 0 ? 100 - longPct : 0;
+  const totalNet = totalProfit + totalSwap;
+  const dec = getDecimalsForSymbol(symbol, curPrice);
+
+  let breakEvenInclSwap = null;
+  let breakEvenExclSwap = null;
+  let breakEvenStatus = "ok"; // "ok" | "hedged" | "unreachable" | "unknown"
+
+  if (Math.abs(netVol) < 1e-6) {
+    breakEvenStatus = "hedged";
+  } else if (curPrice !== null && kDen > 0 && kNum > 0) {
+    const k = kNum / kDen; // Kontowährung pro 1.0 Lot pro 1.0 Kurseinheit
+    const beIncl = curPrice - totalNet / (k * netVol);
+    const beExcl = curPrice - totalProfit / (k * netVol);
+    if (Number.isFinite(beIncl) && beIncl > 0) {
+      breakEvenInclSwap = beIncl;
+      breakEvenExclSwap = Number.isFinite(beExcl) && beExcl > 0 ? beExcl : null;
+    } else {
+      breakEvenStatus = "unreachable";
+    }
+  } else {
+    breakEvenStatus = "unknown";
+  }
+
+  const beDistPct =
+    breakEvenInclSwap !== null && curPrice > 0
+      ? ((breakEvenInclSwap - curPrice) / curPrice) * 100
+      : null;
+
+  return {
+    symbol,
+    shortSym: sanitizeSymbol(symbol).slice(0, 3),
+    decimals: dec,
+    count: positions.length,
+    longVol,
+    shortVol,
+    totalVol,
+    netVol,
+    longPct,
+    shortPct,
+    totalProfit,
+    totalSwap,
+    totalNet,
+    curPrice,
+    breakEvenInclSwap,
+    breakEvenExclSwap,
+    breakEvenStatus,
+    beDistPct,
+  };
+}
+
+function renderBreakEvenBadge(stats) {
+  if (stats.breakEvenStatus === "hedged") {
+    return `<span class="mt5-be-pill" title="Long- und Short-Volumen sind exakt gleich groß (Netto 0 Lot).">BE: Gehedged</span>`;
+  }
+  if (stats.breakEvenStatus === "unreachable") {
+    return `<span class="mt5-be-pill" title="Break-Even liegt rechnerisch ≤ 0.">BE: n/a</span>`;
+  }
+  if (stats.breakEvenInclSwap === null) {
+    return `<span class="mt5-be-pill">BE: —</span>`;
+  }
+  const beStr = formatPrice(stats.breakEvenInclSwap, stats.decimals);
+  const distStr =
+    stats.beDistPct !== null
+      ? `${stats.beDistPct >= 0 ? "+" : ""}${stats.beDistPct.toFixed(1)}% vom akt. Kurs`
+      : "";
+  const exclStr =
+    stats.breakEvenExclSwap !== null
+      ? ` · ohne Swap: ${formatPrice(stats.breakEvenExclSwap, stats.decimals)}`
+      : "";
+  const tip = `Ab Kurs ${beStr} steht ${stats.symbol} inkl. Swap auf 0 (${distStr}${exclStr}).`;
+  return `<span class="mt5-be-pill has-tooltip" data-tooltip="${escapeHtml(tip)}">@0: ${beStr}</span>`;
+}
+
 function applyMt5EnabledUI() {
   if (el.ewShowMt5Wrap) {
     el.ewShowMt5Wrap.classList.toggle("hidden", !state.mt5Enabled);
@@ -1030,10 +1177,7 @@ function applyMt5EnabledUI() {
       clearInterval(state.mt5TimerId);
       state.mt5TimerId = null;
     }
-    if (el.mt5PositionsBar) {
-      el.mt5PositionsBar.classList.add("hidden");
-      el.mt5PositionsBar.innerHTML = "";
-    }
+    if (el.mt5Section) el.mt5Section.classList.add("hidden");
     updateEwChartOverlays();
   } else {
     startMt5Polling();
@@ -1043,48 +1187,145 @@ function applyMt5EnabledUI() {
 }
 
 function renderMt5PositionsBar() {
-  if (!el.mt5PositionsBar) return;
-  const { positions, orders, updatedAt, currency } = getActiveMt5ForSymbol();
-  if (positions.length === 0 && orders.length === 0) {
-    el.mt5PositionsBar.classList.add("hidden");
-    el.mt5PositionsBar.innerHTML = "";
+  if (!el.mt5Section || !el.mt5HeaderSummary || !el.mt5Body) return;
+  if (!state.mt5Enabled || !state.mt5State || !state.mt5State.connected) {
+    el.mt5Section.classList.add("hidden");
     return;
   }
 
-  const posHtml = positions
-    .map((p) => {
-      const isBuy = p.type === "BUY";
-      const pnlVal = Number(p.profit || 0) + Number(p.swap || 0);
-      const pnlCls = pnlVal >= 0 ? "pos" : "neg";
-      const pnlStr = `${pnlVal >= 0 ? "+" : ""}${pnlVal.toFixed(2)}${currency ? ` ${currency}` : ""}`;
-      const slStr = p.sl ? ` · SL ${formatPrice(p.sl)}` : "";
-      const tpStr = p.tp ? ` · TP ${formatPrice(p.tp)}` : "";
+  el.mt5Section.classList.remove("hidden");
+  const mt = state.mt5State;
+  const acc = mt.account || {};
+  const curr = acc.currency || "EUR";
+  const allPositions = Array.isArray(mt.positions) ? mt.positions : [];
+  const allOrders = Array.isArray(mt.orders) ? mt.orders : [];
+
+  // 1. Header Zeile 1: Equity, Margin Level, Freies Kapital (farbig), Anzahl Positionen
+  const ml = Number(acc.marginLevel);
+  const mlClass = !Number.isFinite(ml) || ml === 0 ? "" : ml >= 200 ? "ok" : ml >= 120 ? "warn" : "danger";
+  const mlText = Number.isFinite(ml) && ml > 0 ? `${ml.toFixed(1).replace(".", ",")}%` : "—";
+
+  const fm = Number(acc.freeMargin);
+  const fmClass = !Number.isFinite(fm) ? "" : fm > 0 ? "ok" : "danger";
+  const eq = Number(acc.equity);
+  const eqClass = !Number.isFinite(eq) ? "" : eq > 0 ? "" : "danger";
+  const ageStr = mt.updatedAt ? formatTimeHms(mt.updatedAt) : "";
+
+  // 2. Header Zeile 2: Short/Long Ratio für Silber (XAGUSD) inkl. Summe Short, Summe Long & @0 Break-Even
+  const silverPositions = allPositions.filter((p) => sanitizeSymbol(p.symbol) === "XAGUSD");
+  let silverRowHtml = "";
+  if (silverPositions.length > 0) {
+    const sStats = computeMt5SymbolStats("XAGUSD", silverPositions);
+    silverRowHtml = `
+      <div class="mt5-ratio-row">
+        <span class="mt5-kpi-label">Silber (XAG)</span>
+        <div class="mt5-ratio-bar" title="Long ${sStats.longPct}% vs. Short ${sStats.shortPct}%">
+          <div class="mt5-ratio-bar-long" style="width: ${sStats.longPct}%"></div>
+        </div>
+        <span class="mt5-ls-long">L ${sStats.longVol.toFixed(2)} (${sStats.longPct}%)</span>
+        <span class="mt5-ls-short">S ${sStats.shortVol.toFixed(2)} (${sStats.shortPct}%)</span>
+        ${renderBreakEvenBadge(sStats)}
+      </div>
+    `;
+  }
+
+  el.mt5HeaderSummary.innerHTML = `
+    <div class="mt5-kpi-row">
+      <span class="mt5-kpi"><span class="mt5-kpi-label">Equity</span><strong class="mt5-kpi-val ${eqClass}">${escapeHtml(formatMoney(eq, curr))}</strong></span>
+      <span class="mt5-kpi"><span class="mt5-kpi-label">Margin</span><strong class="mt5-kpi-val ${mlClass}">${escapeHtml(mlText)}</strong></span>
+      <span class="mt5-kpi"><span class="mt5-kpi-label">Frei</span><strong class="mt5-kpi-val ${fmClass}">${escapeHtml(formatMoney(fm, curr))}</strong></span>
+      <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
+      ${ageStr ? `<span class="mt5-sync-age">MT5 ${escapeHtml(ageStr)}</span>` : ""}
+    </div>
+    ${silverRowHtml}
+  `;
+
+  // 3. Body: Positionen gruppiert je Symbol (jedes Symbol einzeln einklappbar)
+  if (allPositions.length === 0) {
+    el.mt5Body.innerHTML = `<div class="muted-sm">Aktuell keine offenen MT5-Positionen.</div>`;
+    return;
+  }
+
+  const bySymbol = new Map();
+  for (const p of allPositions) {
+    const sym = sanitizeSymbol(p.symbol || "XAGUSD");
+    if (!bySymbol.has(sym)) bySymbol.set(sym, []);
+    bySymbol.get(sym).push(p);
+  }
+
+  const sortedSymbols = Array.from(bySymbol.keys()).sort((a, b) => {
+    if (a === "XAGUSD") return -1;
+    if (b === "XAGUSD") return 1;
+    return bySymbol.get(b).length - bySymbol.get(a).length || a.localeCompare(b);
+  });
+
+  el.mt5Body.innerHTML = sortedSymbols
+    .map((sym) => {
+      const list = bySymbol.get(sym);
+      const stats = computeMt5SymbolStats(sym, list);
+      const isOpen = state.mt5OpenSymbols.has(sym);
+      const netCls = stats.totalNet >= 0 ? "pos" : "neg";
+
+      const rowsHtml = list
+        .map((p) => {
+          const isBuy = p.type === "BUY";
+          const val = Number(p.profit || 0);
+          const swap = Number(p.swap || 0);
+          const valCls = val >= 0 ? "pos" : "neg";
+          const swapCls = swap >= 0 ? "pos" : "neg";
+          const slStr = p.sl ? formatPrice(p.sl, stats.decimals) : "—";
+          const tpStr = p.tp ? formatPrice(p.tp, stats.decimals) : "—";
+          return `
+            <tr>
+              <td><span class="mt5-dir-badge ${isBuy ? "long" : "short"}">${isBuy ? "L" : "S"}</span></td>
+              <td title="${escapeHtml(p.rawSymbol || sym)}">${escapeHtml(stats.shortSym)}</td>
+              <td>${Number(p.volume || 0).toFixed(2)}@${formatPrice(p.openPrice, stats.decimals)}</td>
+              <td class="num"><span class="mt5-pnl ${valCls}">${escapeHtml(formatMoney(val, curr, true))}</span></td>
+              <td class="num">${escapeHtml(formatMt5Age(p.openTime))}</td>
+              <td class="num">${slStr}</td>
+              <td class="num">${tpStr}</td>
+              <td class="num"><span class="mt5-pnl ${swapCls}">${escapeHtml(formatMoney(swap, curr, true))}</span></td>
+            </tr>
+          `;
+        })
+        .join("");
+
       return `
-        <span class="mt5-pos-chip ${isBuy ? "buy" : "sell"}">
-          <strong>MT5 ${isBuy ? "LONG" : "SHORT"}</strong>
-          <span>${Number(p.volume || 0).toFixed(2)} @ ${formatPrice(p.openPrice)}${slStr}${tpStr}</span>
-          <span class="mt5-pnl ${pnlCls}">${escapeHtml(pnlStr)}</span>
-        </span>
+        <details class="mt5-sym-group" data-mt5-sym="${escapeHtml(sym)}" ${isOpen ? "open" : ""}>
+          <summary class="mt5-sym-summary">
+            <span class="mt5-sym-summary-left">
+              <span class="mt5-sym-caret" aria-hidden="true">▾</span>
+              <span class="mt5-sym-code" title="${escapeHtml(sym)}">${escapeHtml(stats.shortSym)}</span>
+              <span class="pill pill-muted">${stats.count}</span>
+              <span class="mt5-ls-long">L ${stats.longVol.toFixed(2)}</span>
+              ${stats.shortVol > 0 ? `<span class="mt5-ls-short">S ${stats.shortVol.toFixed(2)}</span>` : ""}
+            </span>
+            <span class="mt5-sym-summary-right">
+              ${renderBreakEvenBadge(stats)}
+              <span class="mt5-pnl ${netCls}">${escapeHtml(formatMoney(stats.totalNet, curr, true))}</span>
+            </span>
+          </summary>
+          <div class="mt5-pos-table-wrap">
+            <table class="mt5-pos-table">
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>Sym</th>
+                  <th>Lot@Kurs</th>
+                  <th class="num">Wert</th>
+                  <th class="num">Alter</th>
+                  <th class="num">SL</th>
+                  <th class="num">TP</th>
+                  <th class="num">Swap</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </details>
       `;
     })
     .join("");
-
-  const ordHtml = orders
-    .map((o) => {
-      const slStr = o.sl ? ` · SL ${formatPrice(o.sl)}` : "";
-      const tpStr = o.tp ? ` · TP ${formatPrice(o.tp)}` : "";
-      return `
-        <span class="mt5-pos-chip order">
-          <strong>${escapeHtml(o.type)}</strong>
-          <span>${Number(o.volume || 0).toFixed(2)} @ ${formatPrice(o.price)}${slStr}${tpStr}</span>
-        </span>
-      `;
-    })
-    .join("");
-
-  const ageStr = updatedAt ? `MT5 Sync ${formatTimeHms(updatedAt)}` : "MT5";
-  el.mt5PositionsBar.innerHTML = `${posHtml}${ordHtml}<span class="mt5-sync-age">${escapeHtml(ageStr)}</span>`;
-  el.mt5PositionsBar.classList.remove("hidden");
 }
 
 function startMt5Polling() {
@@ -2995,6 +3236,26 @@ function wireEventListeners() {
     saveSettings();
     applySectionCollapseUI();
   });
+
+  el.toggleMt5Btn.addEventListener("click", () => {
+    state.mt5Collapsed = !state.mt5Collapsed;
+    saveSettings();
+    applySectionCollapseUI();
+  });
+
+  // Geöffnete Symbol-Gruppen im MT5-Block beim 15s-Refresh offen halten
+  el.mt5Body.addEventListener(
+    "toggle",
+    (e) => {
+      const det = e.target;
+      if (det && det.matches && det.matches("details.mt5-sym-group[data-mt5-sym]")) {
+        const sym = det.getAttribute("data-mt5-sym");
+        if (det.open) state.mt5OpenSymbols.add(sym);
+        else state.mt5OpenSymbols.delete(sym);
+      }
+    },
+    true
+  );
 
   el.tvSizeGroup.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-tv-height]");
