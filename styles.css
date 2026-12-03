@@ -3046,3 +3046,55 @@ kbd {
     flex-basis: 100%;
   }
 }
+
+/* -------------------------------------------------------------------------
+   Verschiebbare Blöcke (Drag-Handle für Maus & Touch)
+   ------------------------------------------------------------------------- */
+.block-drag-handle {
+  width: 22px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: grab;
+  padding: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.block-drag-handle:hover {
+  color: var(--text-primary);
+  background: rgba(148, 163, 184, 0.12);
+  border-color: var(--border);
+}
+
+.block-drag-handle:active {
+  cursor: grabbing;
+}
+
+.layout-block {
+  position: relative;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.layout-block.block-dragging {
+  opacity: 0.55;
+  outline: 1.5px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-lg);
+}
+
+.layout-block.block-drop-before {
+  box-shadow: 0 -3px 0 0 var(--accent);
+}
+
+.layout-block.block-drop-after {
+  box-shadow: 0 3px 0 0 var(--accent);
+}

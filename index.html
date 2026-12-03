@@ -152,87 +152,18 @@
 
     <!-- Main Content Grid -->
     <main class="main-grid">
-      <!-- Left Column: Live Chart + Intake + Results + Chat -->
-      <div class="primary-col">
-        <!-- Live XAGUSD Chart (EW-Overlay-Chart mit Linien & TradingView-Umschalter) -->
-        <section id="liveChartSection" class="card live-chart-card" aria-labelledby="liveChartHeading">
-          <div class="live-chart-header">
-            <div class="live-chart-title-wrap">
-              <button
-                type="button"
-                id="toggleLiveChartBtn"
-                class="section-toggle-btn"
-                aria-expanded="true"
-                aria-label="Live-Chart ein- oder ausklappen"
-                title="Ein-/Ausklappen"
-              ><span class="section-chevron" aria-hidden="true">▾</span></button>
-              <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
-              <div id="chartModeGroup" class="tv-tf-group" role="group" aria-label="Chart-Modus">
-                <button type="button" class="tv-tf-btn active" data-chart-mode="ew">EW-Chart</button>
-                <button type="button" class="tv-tf-btn" data-chart-mode="tv">TradingView</button>
-              </div>
-              <select id="tvSymbolSelect" class="tv-select hidden" aria-label="Silber-Feed wählen">
-                <option value="OANDA:XAGUSD">OANDA:XAGUSD</option>
-                <option value="TVC:SILVER">TVC:SILVER</option>
-                <option value="FX_IDC:XAGUSD">FX_IDC:XAGUSD</option>
-              </select>
-            </div>
-            <div class="tv-controls">
-              <div id="tvTimeframeGroup" class="tv-tf-group" role="group" aria-label="Timeframe">
-                <button type="button" class="tv-tf-btn" data-tv-interval="1">1m</button>
-                <button type="button" class="tv-tf-btn" data-tv-interval="15">15m</button>
-                <button type="button" class="tv-tf-btn active" data-tv-interval="60">1H</button>
-                <button type="button" class="tv-tf-btn" data-tv-interval="240">4H</button>
-                <button type="button" class="tv-tf-btn" data-tv-interval="D">1D</button>
-              </div>
-              <div id="tvSizeGroup" class="tv-tf-group" role="group" aria-label="Chart-Höhe">
-                <button type="button" class="tv-tf-btn" data-tv-height="460" title="Kompakt (460px)">S</button>
-                <button type="button" class="tv-tf-btn active" data-tv-height="600" title="Standard (600px)">M</button>
-                <button type="button" class="tv-tf-btn" data-tv-height="780" title="Groß (780px)">L</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- EW Overlay Controls (nur im EW-Chart-Modus sichtbar) -->
-          <div id="ewOverlayBar" class="ew-overlay-bar">
-            <div class="ew-overlay-left">
-              <label class="ew-toggle-label">
-                <input type="checkbox" id="ewShowWaves" checked />
-                <span>Wellen</span>
-              </label>
-              <label class="ew-toggle-label">
-                <input type="checkbox" id="ewShowFibos" checked />
-                <span>Fibos</span>
-              </label>
-              <label class="ew-toggle-label">
-                <input type="checkbox" id="ewShowEma" checked />
-                <span>EMA 20/50</span>
-              </label>
-            </div>
-            <div id="ewLiveDistance" class="ew-live-distance muted-sm">Lade XAGUSD Live-Kerzen…</div>
-          </div>
-
-          <div id="tvWidgetWrap" class="tv-widget-wrap">
-            <div id="ewChartContainer" class="ew-chart-frame"></div>
-            <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame hidden"></div>
-            <div
-              id="tvResizeHandle"
-              class="tv-resize-handle"
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Chart-Höhe mit der Maus ziehen"
-              title="Mit der Maus nach unten/oben ziehen, um die Höhe anzupassen"
-            >
-              <span class="tv-resize-grip" aria-hidden="true"></span>
-              <span class="tv-resize-label">Höhe ziehen</span>
-              <span class="tv-resize-grip" aria-hidden="true"></span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Kompakte 1-Zeilen-Aktionsleiste (Desktop: TV-Hybrid + Live-Check · Mobile: Live-Check) -->
-        <section id="intakeSection" class="card action-bar-card" aria-label="Analyse-Aktionen">
+      <!-- Verschiebbare Haupt-Blöcke (Default: Buttons -> Analyse -> Chart) -->
+      <div id="primaryCol" class="primary-col">
+        <!-- 1. Kompakte 1-Zeilen-Aktionsleiste (Buttons) -->
+        <section id="intakeSection" class="card action-bar-card layout-block" data-block-id="intake" aria-label="Analyse-Aktionen">
           <div class="action-bar-inner">
+            <button
+              type="button"
+              class="block-drag-handle"
+              data-drag-block="intake"
+              title="Block ziehen zum Verschieben"
+              aria-label="Aktionsleiste verschieben"
+            >⠿</button>
             <div class="action-bar-buttons">
               <div id="tvShortcutRing" class="analyze-ring-wrap desktop-only">
                 <button
@@ -314,54 +245,146 @@
           </details>
         </section>
 
-        <!-- Analysis Result Card -->
-        <section id="resultSection" class="card result-card hidden" aria-live="polite">
-          <div class="result-header result-header-compact">
-            <button
-              type="button"
-              id="toggleResultBtn"
-              class="section-toggle-btn"
-              aria-expanded="true"
-              aria-label="Analyse-Ergebnis ein- oder ausklappen"
-              title="Ein-/Ausklappen"
-            ><span class="section-chevron" aria-hidden="true">▾</span></button>
-            <div class="result-price-box" id="resultPriceBox">
-              <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
-              <strong id="resultPrice">—</strong>
-              <span id="resultPriceTime" class="price-time"></span>
+        <!-- 2. Analyse-Ergebnis Block -->
+        <div id="resultBlockWrap" class="layout-block" data-block-id="result">
+          <section id="resultSection" class="card result-card hidden" aria-live="polite">
+            <div class="result-header result-header-compact">
+              <button
+                type="button"
+                class="block-drag-handle"
+                data-drag-block="result"
+                title="Block ziehen zum Verschieben"
+                aria-label="Analyse-Block verschieben"
+              >⠿</button>
+              <button
+                type="button"
+                id="toggleResultBtn"
+                class="section-toggle-btn"
+                aria-expanded="true"
+                aria-label="Analyse-Ergebnis ein- oder ausklappen"
+                title="Ein-/Ausklappen"
+              ><span class="section-chevron" aria-hidden="true">▾</span></button>
+              <div class="result-price-box" id="resultPriceBox">
+                <span id="resultPriceSymbol" class="price-label">XAGUSD</span>
+                <strong id="resultPrice">—</strong>
+                <span id="resultPriceTime" class="price-time"></span>
+              </div>
+              <div class="result-header-info">
+                <div class="result-badges" id="resultBadges"></div>
+                <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
+                <p id="resultMeta" class="muted-sm"></p>
+              </div>
             </div>
-            <div class="result-header-info">
-              <div class="result-badges" id="resultBadges"></div>
-              <h2 id="resultTitle">Aktuelle XAGUSD-Analyse</h2>
-              <p id="resultMeta" class="muted-sm"></p>
+
+            <div id="resultBody" class="card-collapsible-body">
+            <div class="summary-box" id="resultSummary"></div>
+
+            <!-- Live OHLC Indikator-Kennzahlen (15m / 1h / 4h) -->
+            <div id="resultLiveMetrics" class="live-metrics-section hidden"></div>
+
+            <!-- Croc 3.0 Lochstreifen & Multi-Timeframe Indikator-Signale -->
+            <div id="resultIndicators" class="indicator-signals-box hidden"></div>
+
+            <!-- Top-3 Counts Container -->
+            <div id="countsContainer" class="counts-stack"></div>
+
+            <!-- Context Update Box -->
+            <details class="context-details">
+              <summary>Gespeicherter Übergabe-Kontext für Folgeanalysen</summary>
+              <p id="resultContextUpdate" class="context-update-text"></p>
+            </details>
+            </div>
+          </section>
+
+          <!-- Empty Result State -->
+          <section id="emptyResultState" class="card empty-state">
+            <div class="empty-icon" aria-hidden="true">∿</div>
+            <h3 id="emptyResultTitle">Bereit für deine XAGUSD-Analyse</h3>
+            <p class="muted-sm">Klicke oben auf <strong>⚡ OHLC</strong> oder <strong>🖥 Croc 3.0</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
+          </section>
+        </div>
+
+        <!-- 3. Live-Chart Block (EW-Overlay-Chart mit Linien & TradingView-Umschalter) -->
+        <section id="liveChartSection" class="card live-chart-card layout-block" data-block-id="chart" aria-labelledby="liveChartHeading">
+          <div class="live-chart-header">
+            <div class="live-chart-title-wrap">
+              <button
+                type="button"
+                class="block-drag-handle"
+                data-drag-block="chart"
+                title="Block ziehen zum Verschieben"
+                aria-label="Live-Chart verschieben"
+              >⠿</button>
+              <button
+                type="button"
+                id="toggleLiveChartBtn"
+                class="section-toggle-btn"
+                aria-expanded="true"
+                aria-label="Live-Chart ein- oder ausklappen"
+                title="Ein-/Ausklappen"
+              ><span class="section-chevron" aria-hidden="true">▾</span></button>
+              <h2 id="liveChartHeading">Live-Chart (XAGUSD)</h2>
+              <div id="chartModeGroup" class="tv-tf-group" role="group" aria-label="Chart-Modus">
+                <button type="button" class="tv-tf-btn active" data-chart-mode="ew">EW-Chart</button>
+                <button type="button" class="tv-tf-btn" data-chart-mode="tv">TradingView</button>
+              </div>
+              <select id="tvSymbolSelect" class="tv-select hidden" aria-label="Silber-Feed wählen">
+                <option value="OANDA:XAGUSD">OANDA:XAGUSD</option>
+                <option value="TVC:SILVER">TVC:SILVER</option>
+                <option value="FX_IDC:XAGUSD">FX_IDC:XAGUSD</option>
+              </select>
+            </div>
+            <div class="tv-controls">
+              <div id="tvTimeframeGroup" class="tv-tf-group" role="group" aria-label="Timeframe">
+                <button type="button" class="tv-tf-btn" data-tv-interval="1">1m</button>
+                <button type="button" class="tv-tf-btn" data-tv-interval="15">15m</button>
+                <button type="button" class="tv-tf-btn active" data-tv-interval="60">1H</button>
+                <button type="button" class="tv-tf-btn" data-tv-interval="240">4H</button>
+                <button type="button" class="tv-tf-btn" data-tv-interval="D">1D</button>
+              </div>
+              <div id="tvSizeGroup" class="tv-tf-group" role="group" aria-label="Chart-Höhe">
+                <button type="button" class="tv-tf-btn" data-tv-height="460" title="Kompakt (460px)">S</button>
+                <button type="button" class="tv-tf-btn active" data-tv-height="600" title="Standard (600px)">M</button>
+                <button type="button" class="tv-tf-btn" data-tv-height="780" title="Groß (780px)">L</button>
+              </div>
             </div>
           </div>
 
-          <div id="resultBody" class="card-collapsible-body">
-          <div class="summary-box" id="resultSummary"></div>
-
-          <!-- Live OHLC Indikator-Kennzahlen (15m / 1h / 4h) -->
-          <div id="resultLiveMetrics" class="live-metrics-section hidden"></div>
-
-          <!-- Croc 3.0 Lochstreifen & Multi-Timeframe Indikator-Signale -->
-          <div id="resultIndicators" class="indicator-signals-box hidden"></div>
-
-          <!-- Top-3 Counts Container -->
-          <div id="countsContainer" class="counts-stack"></div>
-
-          <!-- Context Update Box -->
-          <details class="context-details">
-            <summary>Gespeicherter Übergabe-Kontext für Folgeanalysen</summary>
-            <p id="resultContextUpdate" class="context-update-text"></p>
-          </details>
+          <!-- EW Overlay Controls (nur im EW-Chart-Modus sichtbar) -->
+          <div id="ewOverlayBar" class="ew-overlay-bar">
+            <div class="ew-overlay-left">
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowWaves" checked />
+                <span>Wellen</span>
+              </label>
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowFibos" checked />
+                <span>Fibos</span>
+              </label>
+              <label class="ew-toggle-label">
+                <input type="checkbox" id="ewShowEma" checked />
+                <span>EMA 20/50</span>
+              </label>
+            </div>
+            <div id="ewLiveDistance" class="ew-live-distance muted-sm">Lade XAGUSD Live-Kerzen…</div>
           </div>
-        </section>
 
-        <!-- Empty Result State -->
-        <section id="emptyResultState" class="card empty-state">
-          <div class="empty-icon" aria-hidden="true">∿</div>
-          <h3 id="emptyResultTitle">Bereit für deine XAGUSD-Analyse</h3>
-          <p class="muted-sm">Klicke oben auf <strong>⚡ Live-Analyse</strong> für sofortige Top-3-EW-Zählungen &amp; Fibos.</p>
+          <div id="tvWidgetWrap" class="tv-widget-wrap">
+            <div id="ewChartContainer" class="ew-chart-frame"></div>
+            <div id="tvWidgetContainer" class="tradingview-widget-container tv-widget-frame hidden"></div>
+            <div
+              id="tvResizeHandle"
+              class="tv-resize-handle"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Chart-Höhe mit der Maus ziehen"
+              title="Mit der Maus nach unten/oben ziehen, um die Höhe anzupassen"
+            >
+              <span class="tv-resize-grip" aria-hidden="true"></span>
+              <span class="tv-resize-label">Höhe ziehen</span>
+              <span class="tv-resize-grip" aria-hidden="true"></span>
+            </div>
+          </div>
         </section>
       </div>
     </main>

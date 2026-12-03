@@ -23,6 +23,7 @@ const DEFAULT_FAVORITES = [
   { symbol: "NVDA", name: "NVIDIA", badge: "NV", tvSymbol: "NASDAQ:NVDA" },
   { symbol: "AAPL", name: "Apple", badge: "AP", tvSymbol: "NASDAQ:AAPL" },
 ];
+const DEFAULT_BLOCK_ORDER = ["intake", "result", "chart"];
 const LIVE_MODES = {
   intraday: { label: "Intraday", short: "1m–15m", timeframes: ["1m", "5m", "15m"], chartInterval: "15" },
   standard: { label: "Standard", short: "15m–4h", timeframes: ["15m", "1h", "4h"], chartInterval: "60" },
@@ -48,6 +49,7 @@ const state = {
   tvCollapsed: false,
   intakeCollapsed: true,
   resultCollapsed: false,
+  blockOrder: [...DEFAULT_BLOCK_ORDER],
   chartMode: "ew", // "ew" (Lightweight Charts + Overlays) | "tv" (TradingView Embed)
   liveMode: "standard", // "intraday" | "standard" | "macro"
   aiDepth: "fast", // "fast" (Standard-Flash) | "deep" (Pro + Reasoning)
@@ -122,6 +124,7 @@ const el = {
   openSettingsBtn: document.getElementById("openSettingsBtn"),
   setupBanner: document.getElementById("setupBanner"),
   bannerSetupBtn: document.getElementById("bannerSetupBtn"),
+  primaryCol: document.getElementById("primaryCol"),
 
   liveChartSection: document.getElementById("liveChartSection"),
   liveChartHeading: document.getElementById("liveChartHeading"),
@@ -457,6 +460,13 @@ function loadSettings() {
     if (typeof parsed.resultCollapsed === "boolean") {
       state.resultCollapsed = parsed.resultCollapsed;
     }
+    if (Array.isArray(parsed.blockOrder)) {
+      const valid = parsed.blockOrder.filter((id) => DEFAULT_BLOCK_ORDER.includes(id));
+      for (const id of DEFAULT_BLOCK_ORDER) {
+        if (!valid.includes(id)) valid.push(id);
+      }
+      state.blockOrder = valid;
+    }
     if (parsed.chartMode === "ew" || parsed.chartMode === "tv") {
       state.chartMode = parsed.chartMode;
     }
@@ -501,6 +511,7 @@ function saveSettings() {
       tvCollapsed: state.tvCollapsed,
       intakeCollapsed: state.intakeCollapsed,
       resultCollapsed: state.resultCollapsed,
+      blockOrder: state.blockOrder,
       chartMode: state.chartMode,
       liveMode: state.liveMode,
       aiDepth: state.aiDepth,
@@ -537,6 +548,97 @@ function appendDebugLog(title, details) {
 
 function isConfigured() {
   return Boolean(state.workerUrl && state.appToken);
+}
+
+function applyBlockOrder() {
+  if (!el.primaryCol) return;
+  const blocks = new Map();
+  el.primaryCol.querySelectorAll(":scope > .layout-block[data-block-id]").forEach((node) => {
+    blocks.set(node.getAttribute("data-block-id"), node);
+  });
+  for (const id of state.blockOrder) {
+    const node = blocks.get(id);
+    if (node) el.primaryCol.appendChild(node);
+  }
+  applyTvHeight();
+}
+
+function wireBlockDragAndDrop() {
+  if (!el.primaryCol) return;
+  let draggingId = null;
+  let dropTargetId = null;
+  let dropPosition = "after"; // "before" | "after"
+
+  const clearIndicators = () => {
+    el.primaryCol.querySelectorAll(":scope > .layout-block").forEach((n) => {
+      n.classList.remove("block-dragging", "block-drop-before", "block-drop-after");
+    });
+  };
+
+  el.primaryCol.addEventListener("pointerdown", (startEv) => {
+    const handle = startEv.target.closest(".block-drag-handle[data-drag-block]");
+    if (!handle) return;
+    startEv.preventDefault();
+    draggingId = handle.getAttribute("data-drag-block");
+    const draggedEl = el.primaryCol.querySelector(`:scope > .layout-block[data-block-id="${draggingId}"]`);
+    if (!draggedEl) {
+      draggingId = null;
+      return;
+    }
+
+    draggedEl.classList.add("block-dragging");
+    document.body.style.cursor = "grabbing";
+    try {
+      handle.setPointerCapture(startEv.pointerId);
+    } catch {
+      // ignore
+    }
+
+    const onMove = (ev) => {
+      if (!draggingId) return;
+      const siblings = Array.from(el.primaryCol.querySelectorAll(":scope > .layout-block[data-block-id]")).filter(
+        (n) => n.getAttribute("data-block-id") !== draggingId
+      );
+      siblings.forEach((n) => n.classList.remove("block-drop-before", "block-drop-after"));
+      dropTargetId = null;
+
+      for (const sib of siblings) {
+        const rect = sib.getBoundingClientRect();
+        if (ev.clientY >= rect.top - 24 && ev.clientY <= rect.bottom + 24) {
+          dropTargetId = sib.getAttribute("data-block-id");
+          dropPosition = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          sib.classList.add(dropPosition === "before" ? "block-drop-before" : "block-drop-after");
+          break;
+        }
+      }
+    };
+
+    const onEnd = () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+
+      if (draggingId && dropTargetId && draggingId !== dropTargetId) {
+        const next = state.blockOrder.filter((id) => id !== draggingId);
+        const targetIdx = next.indexOf(dropTargetId);
+        if (targetIdx !== -1) {
+          const insertIdx = dropPosition === "before" ? targetIdx : targetIdx + 1;
+          next.splice(insertIdx, 0, draggingId);
+          state.blockOrder = next;
+          saveSettings();
+          applyBlockOrder();
+        }
+      }
+      clearIndicators();
+      draggingId = null;
+      dropTargetId = null;
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  });
 }
 
 function applySectionCollapseUI() {
@@ -3685,6 +3787,8 @@ async function init() {
   el.useContextCheckbox.checked = state.useContext;
   el.chatIncludeContext.checked = state.chatIncludeContext;
   wireEventListeners();
+  wireBlockDragAndDrop();
+  applyBlockOrder();
   updateSymbolUI();
   applySectionCollapseUI();
   updateConfigurationUI();
