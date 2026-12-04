@@ -4087,3 +4087,73 @@ kbd {
   background: rgba(56, 189, 248, 0.2);
   color: #e0f2fe;
 }
+
+/* -------------------------------------------------------------------------
+   Desktop Widescreen Cockpit (>= 1080px): Volle Breite, Infos links, Chart rechts
+   ------------------------------------------------------------------------- */
+@media (min-width: 1080px) {
+  .app-shell {
+    max-width: 1860px;
+    padding: 0 22px 36px;
+  }
+
+  body.has-bottom-dock .app-shell {
+    padding-right: 78px;
+  }
+
+  .sticky-chrome {
+    margin: 0 -22px 10px;
+    padding: 10px 22px 10px;
+  }
+
+  body.has-bottom-dock .sticky-chrome {
+    margin-right: -78px;
+    padding-right: 78px;
+  }
+
+  /* Zoom-Ebene & Szenarien auf breitem Desktop kompakt nebeneinander */
+  .sticky-zoom-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .sticky-zoom-bar .sticky-action-row,
+  .sticky-zoom-bar .nav-focus-tabs,
+  .sticky-zoom-bar #liveErrorBox {
+    grid-column: 1 / -1;
+  }
+
+  /* 2-Spalten-Cockpit: Infos etc. links (~38-42%), Chart rechts (~58-62%, sticky) */
+  .primary-col {
+    display: grid;
+    grid-template-columns: minmax(420px, 0.9fr) minmax(560px, 1.45fr);
+    gap: 16px;
+    align-items: start;
+    grid-auto-flow: dense;
+  }
+
+  .primary-col > .layout-block[data-block-id="mt5"],
+  .primary-col > .layout-block[data-block-id="result"],
+  .primary-col > .layout-block[data-block-id="info"] {
+    grid-column: 1;
+  }
+
+  .primary-col > .layout-block[data-block-id="chart"] {
+    grid-column: 2;
+    grid-row: 1 / span 12;
+    position: sticky;
+    top: var(--sticky-chart-top, 146px);
+  }
+
+  .primary-col.nav-single-focus > .layout-block {
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+    position: static !important;
+  }
+
+  .primary-col > .layout-block[data-block-id="chart"] .tv-widget-frame {
+    min-height: 460px;
+  }
+}

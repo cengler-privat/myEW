@@ -661,16 +661,25 @@ function expandBlockIfCollapsed(blockId) {
   }
 }
 
+function syncDesktopStickyChartOffset() {
+  const sticky = document.querySelector(".sticky-chrome");
+  if (!sticky) return;
+  const topPx = Math.max(80, Math.round(sticky.offsetHeight + 10));
+  document.documentElement.style.setProperty("--sticky-chart-top", `${topPx}px`);
+}
+
 function applyNavFocusVisibility() {
   if (!el.primaryCol) return;
   const isTabMode = state.navMode === "tabs";
   const focus = isTabMode ? state.navFocusBlock : "all";
+  el.primaryCol.classList.toggle("nav-single-focus", isTabMode && focus !== "all");
   el.primaryCol.querySelectorAll(":scope > .layout-block[data-block-id]").forEach((node) => {
     const id = node.getAttribute("data-block-id");
     const hide = isTabMode && focus !== "all" && id !== focus;
     node.classList.toggle("nav-tab-hidden", hide);
   });
-  if (isTabMode && focus === "chart" && state.ewChart && el.ewChartContainer) {
+  syncDesktopStickyChartOffset();
+  if (state.ewChart && el.ewChartContainer) {
     requestAnimationFrame(() => {
       if (state.ewChart && el.ewChartContainer) {
         state.ewChart.applyOptions({ width: Math.max(260, el.ewChartContainer.clientWidth) });
@@ -4037,6 +4046,14 @@ function wireEventListeners() {
     renderBlockNavigation();
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
+
+  window.addEventListener(
+    "resize",
+    () => {
+      syncDesktopStickyChartOffset();
+    },
+    { passive: true }
+  );
 
   // Aktiven Block beim Scrollen automatisch markieren (rAF-throttled)
   let navScrollTicking = false;
