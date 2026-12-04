@@ -3288,6 +3288,29 @@ kbd {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+}
+
+.mt5-csv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.mt5-csv-btn:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.14);
 }
 
 .mt5-ring-btn {

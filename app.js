@@ -1736,6 +1736,105 @@ function estimateLiveMt5Account(mt) {
   };
 }
 
+function csvCell(val) {
+  const s = val === null || val === undefined ? "" : String(val);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function exportMt5PositionsCsv() {
+  const mt = state.mt5State;
+  if (!mt || !mt.connected) {
+    showToast("Keine MT5-Daten zum Exportieren vorhanden.", "err");
+    return;
+  }
+  const positions = Array.isArray(mt.positions) ? mt.positions : [];
+  const orders = Array.isArray(mt.orders) ? mt.orders : [];
+  if (positions.length === 0 && orders.length === 0) {
+    showToast("Keine offenen Positionen oder Pending Orders vorhanden.", "info");
+    return;
+  }
+
+  const header = [
+    "Status",
+    "Ticket",
+    "Symbol",
+    "Typ",
+    "Lot",
+    "Einstieg",
+    "Aktuell",
+    "SL",
+    "TP",
+    "Profit",
+    "Swap",
+    "Gesamt",
+    "Zeit",
+    "Kommentar",
+  ];
+  const rows = [header.map(csvCell).join(",")];
+
+  for (const p of positions) {
+    const prof = Number(p.profit || 0);
+    const swap = Number(p.swap || 0);
+    rows.push(
+      [
+        "POSITION",
+        p.ticket || "",
+        p.rawSymbol || p.symbol || "",
+        p.type || "",
+        Number.isFinite(Number(p.volume)) ? Number(p.volume).toFixed(2) : "",
+        p.openPrice ?? "",
+        p.currentPrice ?? "",
+        p.sl ?? "",
+        p.tp ?? "",
+        Number.isFinite(prof) ? prof.toFixed(2) : "",
+        Number.isFinite(swap) ? swap.toFixed(2) : "",
+        Number.isFinite(prof + swap) ? (prof + swap).toFixed(2) : "",
+        p.openTime || "",
+        p.comment || "",
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
+
+  for (const o of orders) {
+    rows.push(
+      [
+        "PENDING",
+        o.ticket || "",
+        o.rawSymbol || o.symbol || "",
+        o.type || "",
+        Number.isFinite(Number(o.volume)) ? Number(o.volume).toFixed(2) : "",
+        o.price ?? "",
+        "",
+        o.sl ?? "",
+        o.tp ?? "",
+        "",
+        "",
+        "",
+        "",
+        o.comment || "",
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
+
+  const csvContent = `\uFEFF${rows.join("\r\n")}\r\n`;
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}`;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `mt5-positions-${stamp}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`CSV exportiert (${positions.length} Pos, ${orders.length} Pending).`, "ok");
+}
+
 function renderMt5PositionsBar() {
   if (!el.mt5Section || !el.mt5HeaderSummary || !el.mt5Body) return;
   if (!state.mt5Enabled || !state.mt5State || !state.mt5State.connected) {
@@ -1805,6 +1904,7 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Swap</span><strong class="mt5-kpi-val ${totalSwapClass}">${escapeHtml(formatMoney(totalAllSwaps, curr, true))}</strong></span>
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
+        <button type="button" class="mt5-csv-btn" data-mt5-csv="1" title="Positionen &amp; Pending Orders als CSV herunterladen" aria-label="MT5 CSV herunterladen">⬇ CSV</button>
         <button type="button" class="mt5-ring-btn${document.hidden ? " paused" : ""}" data-mt5-refresh="1" style="${getMt5RingDelayStyle()}" title="Klicken für sofortiges MT5-Update (Auto-Update alle 30 s)" aria-label="MT5 aktualisieren">
           <span class="mt5-ring-inner">${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}</span>
         </button>
@@ -3879,8 +3979,14 @@ function wireEventListeners() {
     applySectionCollapseUI();
   });
 
-  // Manueller On-Demand Refresh im MT5-Header (startet auch den 15s-Countdown sauber neu)
+  // Manueller On-Demand Refresh & CSV-Export im MT5-Header
   el.mt5HeaderSummary.addEventListener("click", (e) => {
+    const csvBtn = e.target.closest("[data-mt5-csv]");
+    if (csvBtn) {
+      e.stopPropagation();
+      exportMt5PositionsCsv();
+      return;
+    }
     const btn = e.target.closest("[data-mt5-refresh]");
     if (!btn) return;
     e.stopPropagation();
