@@ -2398,11 +2398,85 @@ function parseBiquoteBarTimeMs(rawTime) {
   return 0;
 }
 
+async function fetchIgWeekendIndex(item) {
+  try {
+    const res = await fetchWithTimeout(
+      item.url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/xhtml+xml",
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+      },
+      5_000
+    );
+    if (!res.ok) return null;
+    const html = await res.text();
+    const pickField = (field) => {
+      const m = html.match(new RegExp(`data-field="${field}"[^>]*>\\s*([-+]?[0-9.,]+)\\s*<`, "i"));
+      if (!m) return null;
+      const num = Number(m[1].replace(/,/g, ""));
+      return Number.isFinite(num) ? num : null;
+    };
+    const bid = pickField("BID");
+    const ofr = pickField("OFR");
+    if (!Number.isFinite(bid) || bid <= 0) return null;
+    const mid = Number.isFinite(ofr) && ofr > 0 ? (bid + ofr) / 2 : bid;
+    const changeAbs = pickField("CPT");
+    const changePct = pickField("CPC");
+    return {
+      key: item.key,
+      name: item.name,
+      symbol: "IG Weekend",
+      price: Math.round(mid),
+      exactPrice: roundPrice(mid, 1),
+      changePct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : null,
+      changeAbs: Number.isFinite(changeAbs) ? roundPrice(changeAbs, 1) : null,
+      delaySeconds: 0,
+      description: item.description,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchIndexFutureIndications() {
   const now = Date.now();
   if (memoryIndexIndicationsCache.data && now - memoryIndexIndicationsCache.fetchedAt < 30_000) {
     return memoryIndexIndicationsCache.data;
   }
+  const igTargets = [
+    {
+      key: "dow",
+      name: "Dow Jones",
+      description: "IG Weekend Wall Street",
+      url: "https://www.ig.com/de/indizes/maerkte-indizes/weekend-wall-street",
+    },
+    {
+      key: "dax",
+      name: "DAX",
+      description: "IG Weekend Germany 40",
+      url: "https://www.ig.com/de/indizes/maerkte-indizes/weekend-germany-40",
+    },
+    {
+      key: "ndx",
+      name: "Nasdaq 100",
+      description: "IG Weekend US Tech 100",
+      url: "https://www.ig.com/de/indizes/maerkte-indizes/weekend-us-tech-100-e1",
+    },
+  ];
+
+  // 1. Primär: IG Weekend Indizes (echte Wochenend-Kurse Sa/So)
+  const igResults = await Promise.all(igTargets.map(fetchIgWeekendIndex));
+  const igValid = igResults.filter(Boolean);
+  if (igValid.length === 3) {
+    memoryIndexIndicationsCache = { fetchedAt: now, data: igValid };
+    return igValid;
+  }
+
+  // 2. Fallback: TradingView Futures (werktags außerhalb der Handelszeiten)
   try {
     const res = await fetchWithTimeout(
       "https://scanner.tradingview.com/futures/scan",
@@ -2422,7 +2496,7 @@ async function fetchIndexFutureIndications() {
       },
       5_000
     );
-    if (!res.ok) return memoryIndexIndicationsCache.data || [];
+    if (!res.ok) return igValid.length > 0 ? igValid : memoryIndexIndicationsCache.data || [];
     const json = await res.json().catch(() => null);
     const rows = Array.isArray(json?.data) ? json.data : [];
     const metaMap = {
@@ -2432,6 +2506,12 @@ async function fetchIndexFutureIndications() {
     };
     const items = [];
     for (const ticker of ["CBOT_MINI:YM1!", "EUREX:FDAX1!", "CME_MINI:NQ1!"]) {
+      const meta = metaMap[ticker];
+      const igMatch = igValid.find((x) => x.key === meta.key);
+      if (igMatch) {
+        items.push(igMatch);
+        continue;
+      }
       const row = rows.find((r) => r?.s === ticker);
       const cols = Array.isArray(row?.d) ? row.d : null;
       if (!cols) continue;
@@ -2442,7 +2522,6 @@ async function fetchIndexFutureIndications() {
       const updateMode = String(cols[4] || "");
       const m = updateMode.match(/delayed_streaming_(\d+)/i);
       const delaySeconds = m ? Number(m[1]) || 0 : /delayed/i.test(updateMode) ? 600 : 0;
-      const meta = metaMap[ticker];
       items.push({
         ...meta,
         price: Math.round(price),
@@ -2456,7 +2535,7 @@ async function fetchIndexFutureIndications() {
     memoryIndexIndicationsCache = { fetchedAt: now, data: items };
     return items;
   } catch {
-    return memoryIndexIndicationsCache.data || [];
+    return igValid.length > 0 ? igValid : memoryIndexIndicationsCache.data || [];
   }
 }
 
