@@ -2326,6 +2326,68 @@ async function handleAnalyzeLive(request, env) {
   }
 }
 
+async function fetchSilverFutureIndication() {
+  try {
+    const res = await fetchWithTimeout(
+      "https://scanner.tradingview.com/futures/scan",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "EWFiboPilot/2.0",
+        },
+        body: JSON.stringify({
+          symbols: { tickers: ["COMEX:SIC1!"], query: { types: [] } },
+          columns: ["name", "close", "change", "update_mode", "time", "volume", "description"],
+        }),
+      },
+      5_000
+    );
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    const row = Array.isArray(json?.data) ? json.data[0] : null;
+    const cols = Array.isArray(row?.d) ? row.d : null;
+    if (!cols) return null;
+    const price = Number(cols[1]);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const changePct = Number(cols[2]);
+    const updateMode = String(cols[3] || "");
+    let delaySeconds = 0;
+    const delayMatch = updateMode.match(/delayed_streaming_(\d+)/i);
+    if (delayMatch) {
+      delaySeconds = Number(delayMatch[1]) || 0;
+    } else if (/delayed/i.test(updateMode)) {
+      delaySeconds = 600;
+    }
+    return {
+      symbol: "SIC1!",
+      exchange: "COMEX",
+      description: String(cols[6] || "100-Ounce Silver Futures"),
+      price: roundPrice(price, 3),
+      decimals: 3,
+      changePct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : null,
+      updateMode,
+      delaySeconds,
+      volume: Number.isFinite(Number(cols[5])) ? Number(cols[5]) : null,
+      fetchedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseBiquoteBarTimeMs(rawTime) {
+  if (Number.isFinite(Number(rawTime)) && Number(rawTime) > 0) {
+    const n = Number(rawTime);
+    return n > 1e12 ? n : n * 1000;
+  }
+  if (typeof rawTime === "string" && rawTime.trim()) {
+    const parsed = Date.parse(rawTime.includes("T") ? rawTime : `${rawTime.replace(" ", "T")}Z`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
 async function handleGetPrice(request, env) {
   const reqUrl = new URL(request.url);
   const symbol = sanitizeSymbol(reqUrl.searchParams.get("symbol") || "XAGUSD");
@@ -2358,6 +2420,13 @@ async function handleGetPrice(request, env) {
     }
     const decimals = getDecimalsForSymbol(symbol, price);
     const prevClose = Number(prev?.close);
+    const latestBarMs = parseBiquoteBarTimeMs(latest?.time);
+    const barAgeSec = latestBarMs > 0 ? Math.max(0, Math.round((now - latestBarMs) / 1000)) : 0;
+    const marketClosed = latestBarMs > 0 && barAgeSec > 240; // > 4 Min kein neuer 1m-Bar = außerhalb der Handelszeiten
+    let indication = null;
+    if (symbol === "XAGUSD" && marketClosed) {
+      indication = await fetchSilverFutureIndication();
+    }
     const payload = {
       ok: true,
       symbol,
@@ -2368,9 +2437,13 @@ async function handleGetPrice(request, env) {
       high: Number.isFinite(Number(latest?.high)) ? roundPrice(Number(latest.high), decimals) : roundPrice(price, decimals),
       low: Number.isFinite(Number(latest?.low)) ? roundPrice(Number(latest.low), decimals) : roundPrice(price, decimals),
       prevClose: Number.isFinite(prevClose) && prevClose > 0 ? roundPrice(prevClose, decimals) : null,
+      marketClosed,
+      barAgeSec,
+      barTimestamp: latestBarMs > 0 ? new Date(latestBarMs).toISOString() : null,
+      indication,
       timestamp: new Date().toISOString(),
     };
-    memoryPriceCache.set(symbol, { fetchedAt: now, ttlMs: PRICE_CACHE_TTL_MS, data: payload });
+    memoryPriceCache.set(symbol, { fetchedAt: now, ttlMs: marketClosed ? 15_000 : PRICE_CACHE_TTL_MS, data: payload });
     return jsonResponse(payload, 200, request, env);
   } catch (bqErr) {
     // 2. Fallback: Twelve Data /quote (für Aktien/EU-Ticker, 20s Cache wegen 8 req/min Free-Limit)

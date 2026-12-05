@@ -127,7 +127,11 @@ const el = {
   symbolDropdownList: document.getElementById("symbolDropdownList"),
   openFavoritesBtn: document.getElementById("openFavoritesBtn"),
   headerLiveTicker: document.getElementById("headerLiveTicker"),
+  headerLiveStaleDot: document.getElementById("headerLiveStaleDot"),
   headerLivePrice: document.getElementById("headerLivePrice"),
+  headerIndicationPill: document.getElementById("headerIndicationPill"),
+  headerIndicationPrice: document.getElementById("headerIndicationPrice"),
+  headerIndicationDelay: document.getElementById("headerIndicationDelay"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5130,13 +5134,58 @@ async function fetchHeaderLivePrice() {
     });
 
     const prev = state.lastHeaderPrice;
+    const isStale = Boolean(data?.marketClosed);
     el.headerLivePrice.textContent = formatPrice(price, state.activeDecimals);
     el.headerLivePrice.classList.remove("tick-up", "tick-down");
-    if (prev !== null && price !== prev) {
-      el.headerLivePrice.classList.add(price > prev ? "tick-up" : "tick-down");
+    el.headerLiveTicker.classList.toggle("is-stale", isStale);
+    el.headerLiveStaleDot?.classList.toggle("hidden", !isStale);
+
+    if (isStale) {
+      el.headerLiveTicker.classList.add("paused");
+      const ageMin = Number.isFinite(Number(data.barAgeSec)) ? Math.round(Number(data.barAgeSec) / 60) : null;
+      const ageLabel =
+        ageMin !== null
+          ? ageMin >= 60
+            ? `vor ${Math.floor(ageMin / 60)} Std ${ageMin % 60} Min`
+            : `vor ${ageMin} Min`
+          : "außerhalb der Handelszeiten";
+      const barTimeStr = data.barTimestamp ? formatTimeHms(data.barTimestamp) : "";
+      el.headerLiveTicker.title = `${reqSymbol} Markt geschlossen – letzter Schlusskurs${barTimeStr ? ` (${barTimeStr}` : ""}${barTimeStr ? `, ${ageLabel})` : ` (${ageLabel})`}`;
+    } else {
+      el.headerLiveTicker.title = "Aktueller Live-Kurs (umlaufender 8s-Fortschrittsrahmen)";
+      if (prev !== null && price !== prev) {
+        el.headerLivePrice.classList.add(price > prev ? "tick-up" : "tick-down");
+      }
+      restartLiveRingAnimation();
     }
     state.lastHeaderPrice = price;
-    restartLiveRingAnimation();
+
+    // Zusätzliche 24/7-Silber-Future-Indikation (SIC1!) außerhalb der Handelszeiten
+    const ind = reqSymbol === "XAGUSD" && isStale ? data?.indication : null;
+    if (el.headerIndicationPill && el.headerIndicationPrice && el.headerIndicationDelay) {
+      if (ind && Number.isFinite(Number(ind.price)) && Number(ind.price) > 0) {
+        const indPrice = Number(ind.price);
+        const prevInd = state.lastIndicationPrice ?? null;
+        el.headerIndicationPrice.textContent = formatPrice(indPrice, Number(ind.decimals) || 3);
+        el.headerIndicationPrice.classList.remove("tick-up", "tick-down");
+        if (prevInd !== null && indPrice !== prevInd) {
+          el.headerIndicationPrice.classList.add(indPrice > prevInd ? "tick-up" : "tick-down");
+        }
+        state.lastIndicationPrice = indPrice;
+
+        const delaySec = Number(ind.delaySeconds || 0);
+        const delayShort = delaySec > 0 ? `~${Math.round(delaySec / 60)}m` : "Live";
+        const delayFull =
+          delaySec > 0
+            ? `Delay: ${Math.round(delaySec / 60)} Min (${delaySec} s)`
+            : "Echtzeit (0 s Delay)";
+        el.headerIndicationDelay.textContent = delayShort;
+        el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}`;
+        el.headerIndicationPill.classList.remove("hidden");
+      } else {
+        el.headerIndicationPill.classList.add("hidden");
+      }
+    }
 
     // Live-Kurs auch direkt in EW-Chart & Invalidierungs-Abstand einspeisen
     state.ewLivePrice = price;
