@@ -131,7 +131,6 @@ const el = {
   headerLivePrice: document.getElementById("headerLivePrice"),
   headerIndicationPill: document.getElementById("headerIndicationPill"),
   headerIndicationPrice: document.getElementById("headerIndicationPrice"),
-  headerIndicationDelay: document.getElementById("headerIndicationDelay"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5162,7 +5161,7 @@ async function fetchHeaderLivePrice() {
 
     // Zusätzliche 24/7-Silber-Future-Indikation (SIC1!) außerhalb der Handelszeiten
     const ind = reqSymbol === "XAGUSD" && isStale ? data?.indication : null;
-    if (el.headerIndicationPill && el.headerIndicationPrice && el.headerIndicationDelay) {
+    if (el.headerIndicationPill && el.headerIndicationPrice) {
       if (ind && Number.isFinite(Number(ind.price)) && Number(ind.price) > 0) {
         const indPrice = Number(ind.price);
         const prevInd = state.lastIndicationPrice ?? null;
@@ -5174,12 +5173,10 @@ async function fetchHeaderLivePrice() {
         state.lastIndicationPrice = indPrice;
 
         const delaySec = Number(ind.delaySeconds || 0);
-        const delayShort = delaySec > 0 ? `~${Math.round(delaySec / 60)}m` : "Live";
         const delayFull =
           delaySec > 0
             ? `Delay: ${Math.round(delaySec / 60)} Min (${delaySec} s)`
             : "Echtzeit (0 s Delay)";
-        el.headerIndicationDelay.textContent = delayShort;
         el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}`;
         el.headerIndicationPill.classList.remove("hidden");
       } else {

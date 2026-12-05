@@ -218,44 +218,19 @@ kbd {
   flex-shrink: 0;
 }
 
-.header-indication-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  background: rgba(14, 24, 42, 0.9);
-  font-size: 0.74rem;
-  cursor: help;
+.live-ring-wrap.live-ring-slow {
+  animation: live-ring-sweep 60s linear infinite;
+}
+
+.live-ring-wrap.live-ring-slow .live-ring-inner {
+  gap: 6px;
 }
 
 .header-indication-tag {
-  font-size: 0.64rem;
+  font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: var(--accent);
-}
-
-.header-indication-price {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  font-weight: 800;
-  color: #e0f2fe;
-}
-
-.header-indication-price.tick-up {
-  color: var(--bull);
-}
-
-.header-indication-price.tick-down {
-  color: var(--bear);
-}
-
-.header-indication-delay {
-  font-size: 0.64rem;
-  color: #fbbf24;
-  font-weight: 600;
 }
 
 .live-ring-inner {
