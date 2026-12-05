@@ -2420,7 +2420,7 @@ async function handleGetPrice(request, env) {
     }
     const decimals = getDecimalsForSymbol(symbol, price);
     const prevClose = Number(prev?.close);
-    const latestBarMs = parseBiquoteBarTimeMs(latest?.time);
+    const latestBarMs = parseBiquoteBarTimeMs(latest?.openTime ?? latest?.time ?? latest?.timestamp);
     const barAgeSec = latestBarMs > 0 ? Math.max(0, Math.round((now - latestBarMs) / 1000)) : 0;
     const marketClosed = latestBarMs > 0 && barAgeSec > 240; // > 4 Min kein neuer 1m-Bar = außerhalb der Handelszeiten
     let indication = null;
