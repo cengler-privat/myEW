@@ -85,6 +85,7 @@ const state = {
   ewLastOhlc: null,
   ewRefreshTimerId: null,
   headerPriceTimerId: null,
+  cryptoTickerTimerId: null,
   lastHeaderPrice: null,
   lightboxZoom: 100,
   chatMessages: [], // { role: "user" | "model", text, createdAt, modelUsed? }
@@ -134,6 +135,10 @@ const el = {
   headerIndicationChange: document.getElementById("headerIndicationChange"),
   headerIndicationAbs: document.getElementById("headerIndicationAbs"),
   headerIndicationPct: document.getElementById("headerIndicationPct"),
+  headerIndexIndications: document.getElementById("headerIndexIndications"),
+  headerCryptoPill: document.getElementById("headerCryptoPill"),
+  headerBtcPrice: document.getElementById("headerBtcPrice"),
+  headerEthPrice: document.getElementById("headerEthPrice"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5210,6 +5215,29 @@ async function fetchHeaderLivePrice() {
       }
     }
 
+    // Kompakte Dow/DAX/Nasdaq Indikationen (nur Icon + Kurs) außerhalb der Handelszeiten
+    if (el.headerIndexIndications) {
+      const idxList = isStale && Array.isArray(data?.indexIndications) ? data.indexIndications : [];
+      if (idxList.length > 0) {
+        const iconMap = { dow: "🇺🇸", dax: "🇩🇪", ndx: "⚡" };
+        el.headerIndexIndications.innerHTML = idxList
+          .map((item) => {
+            const ico = iconMap[item.key] || "📈";
+            const pct = Number(item.changePct);
+            const cls = Number.isFinite(pct) && pct !== 0 ? (pct > 0 ? "tick-up" : "tick-down") : "";
+            const pctStr = Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
+            const delayStr = item.delaySeconds > 0 ? ` · Delay ${Math.round(item.delaySeconds / 60)} Min` : "";
+            const tip = `${item.name} (${item.symbol})${pctStr ? ` · ${pctStr}` : ""}${delayStr}`;
+            return `<span class="header-idx-chip" title="${escapeHtml(tip)}"><span class="header-idx-ico" aria-hidden="true">${ico}</span><strong class="header-idx-val ${cls}">${escapeHtml(String(item.price))}</strong></span>`;
+          })
+          .join("");
+        el.headerIndexIndications.classList.remove("hidden");
+      } else {
+        el.headerIndexIndications.classList.add("hidden");
+        el.headerIndexIndications.innerHTML = "";
+      }
+    }
+
     // Live-Kurs auch direkt in EW-Chart & Invalidierungs-Abstand einspeisen
     state.ewLivePrice = price;
     state.ewLiveTimestamp = new Date();
@@ -5242,18 +5270,55 @@ async function fetchHeaderLivePrice() {
   }
 }
 
+async function fetchHeaderCryptoTicker() {
+  if (!isConfigured() || !el.headerCryptoPill) return;
+  try {
+    const data = await apiFetch("/crypto-ticker", { method: "GET" });
+    if (!data?.ok || (!data.btc && !data.eth)) return;
+
+    const applyCoin = (node, coin, dec) => {
+      if (!node || !coin || !Number.isFinite(Number(coin.price))) return "";
+      const p = Number(coin.price);
+      const pct = Number(coin.changePct);
+      node.textContent = dec === 0 ? String(Math.round(p)) : p.toFixed(dec);
+      node.classList.remove("tick-up", "tick-down");
+      if (Number.isFinite(pct) && pct !== 0) {
+        node.classList.add(pct > 0 ? "tick-up" : "tick-down");
+      }
+      return Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
+    };
+
+    const btcPct = applyCoin(el.headerBtcPrice, data.btc, 0);
+    const ethPct = applyCoin(el.headerEthPrice, data.eth, 2);
+    el.headerCryptoPill.title = `BTC ${data.btc?.price ?? "—"} (${btcPct}) · ETH ${data.eth?.price ?? "—"} (${ethPct}) · Binance 24/7`;
+    el.headerCryptoPill.classList.remove("hidden");
+  } catch {
+    // stillschweigend ignorieren
+  }
+}
+
 function startHeaderPriceTicker() {
   if (state.headerPriceTimerId) {
     clearInterval(state.headerPriceTimerId);
     state.headerPriceTimerId = null;
   }
+  if (state.cryptoTickerTimerId) {
+    clearInterval(state.cryptoTickerTimerId);
+    state.cryptoTickerTimerId = null;
+  }
   if (!isConfigured()) return;
   fetchHeaderLivePrice();
+  fetchHeaderCryptoTicker();
   state.headerPriceTimerId = setInterval(() => {
     if (!document.hidden && isConfigured()) {
       fetchHeaderLivePrice();
     }
   }, 8_000);
+  state.cryptoTickerTimerId = setInterval(() => {
+    if (!document.hidden && isConfigured()) {
+      fetchHeaderCryptoTicker();
+    }
+  }, 15_000);
 }
 
 // ---------------------------------------------------------------------------

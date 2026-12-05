@@ -247,6 +247,88 @@ kbd {
   color: var(--bear);
 }
 
+/* Kompakte Dow/DAX/Nasdaq Indikationen (nur Icon + Kurs, außerhalb Handelszeiten) */
+.header-index-indications {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.header-idx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 0.67rem;
+  line-height: 1.15;
+}
+
+.header-idx-ico {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.header-idx-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.header-idx-val.tick-up {
+  color: var(--bull);
+}
+
+.header-idx-val.tick-down {
+  color: var(--bear);
+}
+
+/* Permanente BTC & ETH Kombi-Pill mit laufendem Komet */
+.header-crypto-pill {
+  flex-shrink: 0;
+}
+
+.header-crypto-inner {
+  gap: 6px;
+  padding: 2px 9px;
+}
+
+.header-crypto-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.header-crypto-ico {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--gold, #f59e0b);
+}
+
+.header-crypto-val {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--silver);
+}
+
+.header-crypto-val.tick-up {
+  color: var(--bull);
+}
+
+.header-crypto-val.tick-down {
+  color: var(--bear);
+}
+
+.header-crypto-sep {
+  color: var(--text-muted);
+  opacity: 0.55;
+  font-size: 0.7rem;
+}
+
 .live-ring-inner {
   display: inline-flex;
   align-items: center;

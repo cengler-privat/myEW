@@ -50,6 +50,8 @@ const QUOTA_COOLDOWN_MS = 2 * 60 * 1000;           // 2 Min bei HTTP 429 (adapti
 const OVERLOAD_COOLDOWN_MS = 2 * 60 * 1000;        // 2 Min bei HTTP 503 / Timeout
 const memoryOhlcCache = new Map();  // `${symbol}:${interval}:${limit}` -> { fetchedAt, bars, provider }
 const memoryPriceCache = new Map(); // symbol -> { fetchedAt, data }
+let memoryCryptoTickerCache = { fetchedAt: 0, data: null };
+let memoryIndexIndicationsCache = { fetchedAt: 0, data: null };
 let memoryMtState = { data: null, structureSig: "", lastKvWriteAt: 0, lastPushAt: 0, lastEdgeReadAt: 0 };
 let memoryMtRefreshRequestedAt = 0; // schnelles RAM-Signal im selben Isolate
 let memoryMtActiveLeaseUntil = 0;   // Edge-Cache-geteiltes App-Aktiv-Lease (0 KV-Vorgänge!)
@@ -2396,6 +2398,127 @@ function parseBiquoteBarTimeMs(rawTime) {
   return 0;
 }
 
+async function fetchIndexFutureIndications() {
+  const now = Date.now();
+  if (memoryIndexIndicationsCache.data && now - memoryIndexIndicationsCache.fetchedAt < 30_000) {
+    return memoryIndexIndicationsCache.data;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      "https://scanner.tradingview.com/futures/scan",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "EWFiboPilot/2.0",
+        },
+        body: JSON.stringify({
+          symbols: {
+            tickers: ["CBOT_MINI:YM1!", "EUREX:FDAX1!", "CME_MINI:NQ1!"],
+            query: { types: [] },
+          },
+          columns: ["name", "close", "change", "change_abs", "update_mode", "description"],
+        }),
+      },
+      5_000
+    );
+    if (!res.ok) return memoryIndexIndicationsCache.data || [];
+    const json = await res.json().catch(() => null);
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const metaMap = {
+      "CBOT_MINI:YM1!": { key: "dow", name: "Dow Jones", symbol: "YM1!" },
+      "EUREX:FDAX1!": { key: "dax", name: "DAX", symbol: "FDAX1!" },
+      "CME_MINI:NQ1!": { key: "ndx", name: "Nasdaq 100", symbol: "NQ1!" },
+    };
+    const items = [];
+    for (const ticker of ["CBOT_MINI:YM1!", "EUREX:FDAX1!", "CME_MINI:NQ1!"]) {
+      const row = rows.find((r) => r?.s === ticker);
+      const cols = Array.isArray(row?.d) ? row.d : null;
+      if (!cols) continue;
+      const price = Number(cols[1]);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const changePct = Number(cols[2]);
+      const changeAbs = Number(cols[3]);
+      const updateMode = String(cols[4] || "");
+      const m = updateMode.match(/delayed_streaming_(\d+)/i);
+      const delaySeconds = m ? Number(m[1]) || 0 : /delayed/i.test(updateMode) ? 600 : 0;
+      const meta = metaMap[ticker];
+      items.push({
+        ...meta,
+        price: Math.round(price),
+        exactPrice: roundPrice(price, 2),
+        changePct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : null,
+        changeAbs: Number.isFinite(changeAbs) ? roundPrice(changeAbs, 2) : null,
+        delaySeconds,
+        description: String(cols[5] || meta.name),
+      });
+    }
+    memoryIndexIndicationsCache = { fetchedAt: now, data: items };
+    return items;
+  } catch {
+    return memoryIndexIndicationsCache.data || [];
+  }
+}
+
+async function handleGetCryptoTicker(request, env) {
+  const now = Date.now();
+  if (memoryCryptoTickerCache.data && now - memoryCryptoTickerCache.fetchedAt < 8_000) {
+    return jsonResponse(memoryCryptoTickerCache.data, 200, request, env);
+  }
+  try {
+    const res = await fetchWithTimeout(
+      "https://scanner.tradingview.com/crypto/scan",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "EWFiboPilot/2.0",
+        },
+        body: JSON.stringify({
+          symbols: {
+            tickers: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT"],
+            query: { types: [] },
+          },
+          columns: ["name", "close", "change", "change_abs"],
+        }),
+      },
+      5_000
+    );
+    if (!res.ok) {
+      throw new Error(`Crypto Ticker HTTP ${res.status}`);
+    }
+    const json = await res.json().catch(() => null);
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const pick = (ticker, dec) => {
+      const row = rows.find((r) => r?.s === ticker);
+      const cols = Array.isArray(row?.d) ? row.d : null;
+      if (!cols) return null;
+      const price = Number(cols[1]);
+      if (!Number.isFinite(price) || price <= 0) return null;
+      const changePct = Number(cols[2]);
+      const changeAbs = Number(cols[3]);
+      return {
+        price: roundPrice(price, dec),
+        changePct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : null,
+        changeAbs: Number.isFinite(changeAbs) ? roundPrice(changeAbs, dec) : null,
+      };
+    };
+    const payload = {
+      ok: true,
+      btc: pick("BINANCE:BTCUSDT", 0),
+      eth: pick("BINANCE:ETHUSDT", 2),
+      timestamp: new Date().toISOString(),
+    };
+    memoryCryptoTickerCache = { fetchedAt: now, data: payload };
+    return jsonResponse(payload, 200, request, env);
+  } catch (err) {
+    if (memoryCryptoTickerCache.data) {
+      return jsonResponse(memoryCryptoTickerCache.data, 200, request, env);
+    }
+    return jsonResponse({ ok: false, error: err.message || "Crypto-Ticker nicht erreichbar." }, 502, request, env);
+  }
+}
+
 async function handleGetPrice(request, env) {
   const reqUrl = new URL(request.url);
   const symbol = sanitizeSymbol(reqUrl.searchParams.get("symbol") || "XAGUSD");
@@ -2432,8 +2555,14 @@ async function handleGetPrice(request, env) {
     const barAgeSec = latestBarMs > 0 ? Math.max(0, Math.round((now - latestBarMs) / 1000)) : 0;
     const marketClosed = latestBarMs > 0 && barAgeSec > 240; // > 4 Min kein neuer 1m-Bar = außerhalb der Handelszeiten
     let indication = null;
-    if (symbol === "XAGUSD" && marketClosed) {
-      indication = await fetchSilverFutureIndication();
+    let indexIndications = [];
+    if (marketClosed) {
+      const [silInd, idxInds] = await Promise.all([
+        symbol === "XAGUSD" ? fetchSilverFutureIndication() : Promise.resolve(null),
+        fetchIndexFutureIndications(),
+      ]);
+      indication = silInd;
+      indexIndications = idxInds;
     }
     const payload = {
       ok: true,
@@ -2449,6 +2578,7 @@ async function handleGetPrice(request, env) {
       barAgeSec,
       barTimestamp: latestBarMs > 0 ? new Date(latestBarMs).toISOString() : null,
       indication,
+      indexIndications,
       timestamp: new Date().toISOString(),
     };
     memoryPriceCache.set(symbol, { fetchedAt: now, ttlMs: marketClosed ? 15_000 : PRICE_CACHE_TTL_MS, data: payload });
@@ -3325,6 +3455,10 @@ export default {
 
     if (request.method === "GET" && pathname === "/price") {
       return handleGetPrice(request, env);
+    }
+
+    if (request.method === "GET" && pathname === "/crypto-ticker") {
+      return handleGetCryptoTicker(request, env);
     }
 
     const deleteMatch = pathname.match(/^\/history\/([^/]+)$/);
