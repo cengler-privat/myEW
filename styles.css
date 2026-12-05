@@ -224,11 +224,17 @@ kbd {
 
 .live-ring-wrap.live-ring-slow .live-ring-inner {
   gap: 6px;
+  padding: 2px 9px;
 }
 
 .header-indication-change {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  line-height: 1.05;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.58rem;
   font-weight: 700;
   color: var(--text-muted);
 }

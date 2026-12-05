@@ -132,6 +132,8 @@ const el = {
   headerIndicationPill: document.getElementById("headerIndicationPill"),
   headerIndicationPrice: document.getElementById("headerIndicationPrice"),
   headerIndicationChange: document.getElementById("headerIndicationChange"),
+  headerIndicationAbs: document.getElementById("headerIndicationAbs"),
+  headerIndicationPct: document.getElementById("headerIndicationPct"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5189,13 +5191,19 @@ async function fetchHeaderLivePrice() {
           const sign = diff > 0 ? "+" : "";
           const pctNum = Number(ind.changePct);
           const hasPct = Number.isFinite(pctNum);
-          const pctBadge = hasPct ? ` (${pctNum > 0 ? "+" : ""}${pctNum.toFixed(2)}%)` : "";
-          el.headerIndicationChange.textContent = `${sign}${diff.toFixed(decimals)}${pctBadge}`;
-          refText = ` · Ref (Schluss): ${formatPrice(refClose, decimals)} (${sign}${diff.toFixed(decimals)}${hasPct ? ` / ${pctNum > 0 ? "+" : ""}${pctNum.toFixed(2)}%` : ""})`;
+          const pctText = hasPct ? `${pctNum > 0 ? "+" : ""}${pctNum.toFixed(2)}%` : "";
+          if (el.headerIndicationAbs) el.headerIndicationAbs.textContent = `${sign}${diff.toFixed(decimals)}`;
+          if (el.headerIndicationPct) el.headerIndicationPct.textContent = pctText;
+          refText = ` · Ref (SIC1! Schluss): ${formatPrice(refClose, decimals)} (${sign}${diff.toFixed(decimals)}${hasPct ? ` / ${pctText}` : ""})`;
         } else {
-          el.headerIndicationChange.textContent = "";
+          if (el.headerIndicationAbs) el.headerIndicationAbs.textContent = "";
+          if (el.headerIndicationPct) el.headerIndicationPct.textContent = "";
         }
-        el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}${refText}`;
+        const spotOffset = indPrice - price;
+        const spotOffsetPct = price > 0 ? (spotOffset / price) * 100 : 0;
+        const spotSign = spotOffset > 0 ? "+" : "";
+        const spotOffsetText = ` · Offset zu ${reqSymbol}-Schluss (${formatPrice(price, state.activeDecimals)}): ${spotSign}${spotOffset.toFixed(decimals)} (${spotOffset > 0 ? "+" : ""}${spotOffsetPct.toFixed(2)}%)`;
+        el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}${refText}${spotOffsetText}`;
         el.headerIndicationPill.classList.remove("hidden");
       } else {
         el.headerIndicationPill.classList.add("hidden");
