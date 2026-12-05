@@ -226,11 +226,19 @@ kbd {
   gap: 6px;
 }
 
-.header-indication-tag {
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  color: var(--accent);
+.header-indication-change {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.header-indication-change.tick-up {
+  color: var(--bull);
+}
+
+.header-indication-change.tick-down {
+  color: var(--bear);
 }
 
 .live-ring-inner {

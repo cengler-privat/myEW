@@ -131,6 +131,7 @@ const el = {
   headerLivePrice: document.getElementById("headerLivePrice"),
   headerIndicationPill: document.getElementById("headerIndicationPill"),
   headerIndicationPrice: document.getElementById("headerIndicationPrice"),
+  headerIndicationChange: document.getElementById("headerIndicationChange"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5161,7 +5162,7 @@ async function fetchHeaderLivePrice() {
 
     // Zusätzliche 24/7-Silber-Future-Indikation (SIC1!) außerhalb der Handelszeiten
     const ind = reqSymbol === "XAGUSD" && isStale ? data?.indication : null;
-    if (el.headerIndicationPill && el.headerIndicationPrice) {
+    if (el.headerIndicationPill && el.headerIndicationPrice && el.headerIndicationChange) {
       if (ind && Number.isFinite(Number(ind.price)) && Number(ind.price) > 0) {
         const indPrice = Number(ind.price);
         const decimals = Number(ind.decimals) || 3;
@@ -5169,8 +5170,11 @@ async function fetchHeaderLivePrice() {
         const hasRef = Number.isFinite(refClose) && refClose > 0;
         el.headerIndicationPrice.textContent = formatPrice(indPrice, decimals);
         el.headerIndicationPrice.classList.remove("tick-up", "tick-down");
+        el.headerIndicationChange.classList.remove("tick-up", "tick-down");
         if (hasRef && indPrice !== refClose) {
-          el.headerIndicationPrice.classList.add(indPrice > refClose ? "tick-up" : "tick-down");
+          const dirCls = indPrice > refClose ? "tick-up" : "tick-down";
+          el.headerIndicationPrice.classList.add(dirCls);
+          el.headerIndicationChange.classList.add(dirCls);
         }
         state.lastIndicationPrice = indPrice;
 
@@ -5183,10 +5187,13 @@ async function fetchHeaderLivePrice() {
         if (hasRef) {
           const diff = indPrice - refClose;
           const sign = diff > 0 ? "+" : "";
-          const pctStr = Number.isFinite(Number(ind.changePct))
-            ? ` / ${Number(ind.changePct) > 0 ? "+" : ""}${Number(ind.changePct).toFixed(2)}%`
-            : "";
-          refText = ` · Ref (Schluss): ${formatPrice(refClose, decimals)} (${sign}${diff.toFixed(decimals)}${pctStr})`;
+          const pctNum = Number(ind.changePct);
+          const hasPct = Number.isFinite(pctNum);
+          const pctBadge = hasPct ? ` (${pctNum > 0 ? "+" : ""}${pctNum.toFixed(2)}%)` : "";
+          el.headerIndicationChange.textContent = `${sign}${diff.toFixed(decimals)}${pctBadge}`;
+          refText = ` · Ref (Schluss): ${formatPrice(refClose, decimals)} (${sign}${diff.toFixed(decimals)}${hasPct ? ` / ${pctNum > 0 ? "+" : ""}${pctNum.toFixed(2)}%` : ""})`;
+        } else {
+          el.headerIndicationChange.textContent = "";
         }
         el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}${refText}`;
         el.headerIndicationPill.classList.remove("hidden");
