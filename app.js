@@ -136,9 +136,12 @@ const el = {
   headerIndicationAbs: document.getElementById("headerIndicationAbs"),
   headerIndicationPct: document.getElementById("headerIndicationPct"),
   headerIndexIndications: document.getElementById("headerIndexIndications"),
+  headerIndexIndicationsInner: document.getElementById("headerIndexIndicationsInner"),
   headerCryptoPill: document.getElementById("headerCryptoPill"),
   headerBtcPrice: document.getElementById("headerBtcPrice"),
+  headerBtcPct: document.getElementById("headerBtcPct"),
   headerEthPrice: document.getElementById("headerEthPrice"),
+  headerEthPct: document.getElementById("headerEthPct"),
   openChatModalBtn: document.getElementById("openChatModalBtn"),
   menuBtn: document.getElementById("menuBtn"),
   appMenuDropdown: document.getElementById("appMenuDropdown"),
@@ -5215,26 +5218,30 @@ async function fetchHeaderLivePrice() {
       }
     }
 
-    // Kompakte Dow/DAX/Nasdaq Indikationen (nur Icon + Kurs) außerhalb der Handelszeiten
-    if (el.headerIndexIndications) {
+    // Kompakte DAX/Dow/Nasdaq Indikationen (untereinander in 1 Pill mit %) außerhalb der Handelszeiten
+    if (el.headerIndexIndications && el.headerIndexIndicationsInner) {
       const idxList = isStale && Array.isArray(data?.indexIndications) ? data.indexIndications : [];
       if (idxList.length > 0) {
+        const order = { dax: 0, dow: 1, ndx: 2 };
+        const sorted = [...idxList].sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9));
         const iconMap = { dow: "🇺🇸", dax: "🇩🇪", ndx: "⚡" };
-        el.headerIndexIndications.innerHTML = idxList
+        const tips = [];
+        el.headerIndexIndicationsInner.innerHTML = sorted
           .map((item) => {
             const ico = iconMap[item.key] || "📈";
             const pct = Number(item.changePct);
             const cls = Number.isFinite(pct) && pct !== 0 ? (pct > 0 ? "tick-up" : "tick-down") : "";
             const pctStr = Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
-            const delayStr = item.delaySeconds > 0 ? ` · Delay ${Math.round(item.delaySeconds / 60)} Min` : "";
-            const tip = `${item.name} (${item.symbol})${pctStr ? ` · ${pctStr}` : ""}${delayStr}`;
-            return `<span class="header-idx-chip" title="${escapeHtml(tip)}"><span class="header-idx-ico" aria-hidden="true">${ico}</span><strong class="header-idx-val ${cls}">${escapeHtml(String(item.price))}</strong></span>`;
+            const delayStr = item.delaySeconds > 0 ? ` (${Math.round(item.delaySeconds / 60)}m)` : "";
+            tips.push(`${item.name}: ${item.exactPrice ?? item.price} ${pctStr}${delayStr}`);
+            return `<span class="header-stack-row"><span class="header-idx-ico" aria-hidden="true">${ico}</span><strong class="header-stack-val ${cls}">${escapeHtml(String(item.price))}</strong><span class="header-stack-pct ${cls}">${escapeHtml(pctStr)}</span></span>`;
           })
           .join("");
+        el.headerIndexIndications.title = tips.join(" · ");
         el.headerIndexIndications.classList.remove("hidden");
       } else {
         el.headerIndexIndications.classList.add("hidden");
-        el.headerIndexIndications.innerHTML = "";
+        el.headerIndexIndicationsInner.innerHTML = "";
       }
     }
 
@@ -5276,20 +5283,25 @@ async function fetchHeaderCryptoTicker() {
     const data = await apiFetch("/crypto-ticker", { method: "GET" });
     if (!data?.ok || (!data.btc && !data.eth)) return;
 
-    const applyCoin = (node, coin, dec) => {
-      if (!node || !coin || !Number.isFinite(Number(coin.price))) return "";
+    const applyCoin = (priceNode, pctNode, coin, dec) => {
+      if (!priceNode || !coin || !Number.isFinite(Number(coin.price))) return "";
       const p = Number(coin.price);
       const pct = Number(coin.changePct);
-      node.textContent = dec === 0 ? String(Math.round(p)) : p.toFixed(dec);
-      node.classList.remove("tick-up", "tick-down");
-      if (Number.isFinite(pct) && pct !== 0) {
-        node.classList.add(pct > 0 ? "tick-up" : "tick-down");
+      const cls = Number.isFinite(pct) && pct !== 0 ? (pct > 0 ? "tick-up" : "tick-down") : "";
+      const pctStr = Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
+      priceNode.textContent = dec === 0 ? String(Math.round(p)) : p.toFixed(dec);
+      priceNode.classList.remove("tick-up", "tick-down");
+      if (cls) priceNode.classList.add(cls);
+      if (pctNode) {
+        pctNode.textContent = pctStr;
+        pctNode.classList.remove("tick-up", "tick-down");
+        if (cls) pctNode.classList.add(cls);
       }
-      return Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
+      return pctStr;
     };
 
-    const btcPct = applyCoin(el.headerBtcPrice, data.btc, 0);
-    const ethPct = applyCoin(el.headerEthPrice, data.eth, 2);
+    const btcPct = applyCoin(el.headerBtcPrice, el.headerBtcPct, data.btc, 0);
+    const ethPct = applyCoin(el.headerEthPrice, el.headerEthPct, data.eth, 2);
     el.headerCryptoPill.title = `BTC ${data.btc?.price ?? "—"} (${btcPct}) · ETH ${data.eth?.price ?? "—"} (${ethPct}) · Binance 24/7`;
     el.headerCryptoPill.classList.remove("hidden");
   } catch {

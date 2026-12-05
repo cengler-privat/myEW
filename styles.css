@@ -247,86 +247,65 @@ kbd {
   color: var(--bear);
 }
 
-/* Kompakte Dow/DAX/Nasdaq Indikationen (nur Icon + Kurs, außerhalb Handelszeiten) */
-.header-index-indications {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
-.header-idx-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(15, 23, 42, 0.72);
-  font-size: 0.67rem;
-  line-height: 1.15;
-}
-
-.header-idx-ico {
-  font-size: 0.72rem;
-  line-height: 1;
-}
-
-.header-idx-val {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.header-idx-val.tick-up {
-  color: var(--bull);
-}
-
-.header-idx-val.tick-down {
-  color: var(--bear);
-}
-
-/* Permanente BTC & ETH Kombi-Pill mit laufendem Komet */
-.header-crypto-pill {
+/* Kompakte gestapelte Pills (DAX/Dow/Ndq & BTC/ETH) mit laufendem Komet */
+.header-stack-pill {
+  border-radius: 12px;
   flex-shrink: 0;
 }
 
-.header-crypto-inner {
-  gap: 6px;
-  padding: 2px 9px;
+.header-stack-inner {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  padding: 3px 8px;
+  border-radius: 11px;
 }
 
-.header-crypto-item {
-  display: inline-flex;
+.header-stack-row {
+  display: grid;
+  grid-template-columns: 14px auto auto;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
+  line-height: 1.15;
+}
+
+.header-idx-ico,
+.header-crypto-ico {
+  font-size: 0.65rem;
+  line-height: 1;
+  text-align: center;
 }
 
 .header-crypto-ico {
-  font-size: 0.72rem;
   font-weight: 800;
   color: var(--gold, #f59e0b);
 }
 
-.header-crypto-val {
+.header-stack-val {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.67rem;
   font-weight: 800;
   color: var(--silver);
+  text-align: right;
 }
 
-.header-crypto-val.tick-up {
+.header-stack-pct {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.header-stack-val.tick-up,
+.header-stack-pct.tick-up {
   color: var(--bull);
 }
 
-.header-crypto-val.tick-down {
+.header-stack-val.tick-down,
+.header-stack-pct.tick-down {
   color: var(--bear);
-}
-
-.header-crypto-sep {
-  color: var(--text-muted);
-  opacity: 0.55;
-  font-size: 0.7rem;
 }
 
 .live-ring-inner {
