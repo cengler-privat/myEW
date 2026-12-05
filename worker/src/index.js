@@ -2338,7 +2338,7 @@ async function fetchSilverFutureIndication() {
         },
         body: JSON.stringify({
           symbols: { tickers: ["COMEX:SIC1!"], query: { types: [] } },
-          columns: ["name", "close", "change", "update_mode", "time", "volume", "description"],
+          columns: ["name", "close", "change", "change_abs", "update_mode", "time", "volume", "description"],
         }),
       },
       5_000
@@ -2351,7 +2351,13 @@ async function fetchSilverFutureIndication() {
     const price = Number(cols[1]);
     if (!Number.isFinite(price) || price <= 0) return null;
     const changePct = Number(cols[2]);
-    const updateMode = String(cols[3] || "");
+    const changeAbs = Number(cols[3]);
+    const prevCloseRaw = Number.isFinite(changeAbs)
+      ? price - changeAbs
+      : Number.isFinite(changePct) && changePct !== -100
+      ? price / (1 + changePct / 100)
+      : null;
+    const updateMode = String(cols[4] || "");
     let delaySeconds = 0;
     const delayMatch = updateMode.match(/delayed_streaming_(\d+)/i);
     if (delayMatch) {
@@ -2362,13 +2368,15 @@ async function fetchSilverFutureIndication() {
     return {
       symbol: "SIC1!",
       exchange: "COMEX",
-      description: String(cols[6] || "100-Ounce Silver Futures"),
+      description: String(cols[7] || "100-Ounce Silver Futures"),
       price: roundPrice(price, 3),
+      prevClose: Number.isFinite(prevCloseRaw) && prevCloseRaw > 0 ? roundPrice(prevCloseRaw, 3) : null,
+      changeAbs: Number.isFinite(changeAbs) ? roundPrice(changeAbs, 3) : null,
       decimals: 3,
       changePct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : null,
       updateMode,
       delaySeconds,
-      volume: Number.isFinite(Number(cols[5])) ? Number(cols[5]) : null,
+      volume: Number.isFinite(Number(cols[6])) ? Number(cols[6]) : null,
       fetchedAt: new Date().toISOString(),
     };
   } catch {

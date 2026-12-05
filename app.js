@@ -5164,11 +5164,13 @@ async function fetchHeaderLivePrice() {
     if (el.headerIndicationPill && el.headerIndicationPrice) {
       if (ind && Number.isFinite(Number(ind.price)) && Number(ind.price) > 0) {
         const indPrice = Number(ind.price);
-        const prevInd = state.lastIndicationPrice ?? null;
-        el.headerIndicationPrice.textContent = formatPrice(indPrice, Number(ind.decimals) || 3);
+        const decimals = Number(ind.decimals) || 3;
+        const refClose = Number(ind.prevClose);
+        const hasRef = Number.isFinite(refClose) && refClose > 0;
+        el.headerIndicationPrice.textContent = formatPrice(indPrice, decimals);
         el.headerIndicationPrice.classList.remove("tick-up", "tick-down");
-        if (prevInd !== null && indPrice !== prevInd) {
-          el.headerIndicationPrice.classList.add(indPrice > prevInd ? "tick-up" : "tick-down");
+        if (hasRef && indPrice !== refClose) {
+          el.headerIndicationPrice.classList.add(indPrice > refClose ? "tick-up" : "tick-down");
         }
         state.lastIndicationPrice = indPrice;
 
@@ -5177,7 +5179,16 @@ async function fetchHeaderLivePrice() {
           delaySec > 0
             ? `Delay: ${Math.round(delaySec / 60)} Min (${delaySec} s)`
             : "Echtzeit (0 s Delay)";
-        el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}`;
+        let refText = "";
+        if (hasRef) {
+          const diff = indPrice - refClose;
+          const sign = diff > 0 ? "+" : "";
+          const pctStr = Number.isFinite(Number(ind.changePct))
+            ? ` / ${Number(ind.changePct) > 0 ? "+" : ""}${Number(ind.changePct).toFixed(2)}%`
+            : "";
+          refText = ` · Ref (Schluss): ${formatPrice(refClose, decimals)} (${sign}${diff.toFixed(decimals)}${pctStr})`;
+        }
+        el.headerIndicationPill.title = `${ind.description || "100-Ounce Silver Futures"} (${ind.exchange || "COMEX"}:${ind.symbol || "SIC1!"}) · 24/7 Indikation · ${delayFull}${refText}`;
         el.headerIndicationPill.classList.remove("hidden");
       } else {
         el.headerIndicationPill.classList.add("hidden");
