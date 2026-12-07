@@ -324,9 +324,10 @@ function getThinkingConfigForModel(modelName, aiDepth = "fast") {
   const match = modelName.match(/^gemini-(\d+(?:\.\d+)?)-/i);
   if (!match) return null;
   const major = parseFloat(match[1]);
+  const isPro = /-pro\b/i.test(modelName);
   if (aiDepth === "deep") {
-    if (major >= 3) return { thinkingLevel: "medium" };
-    if (major >= 2.5) return { thinkingBudget: 2048 };
+    if (major >= 3) return { thinkingLevel: isPro ? "medium" : "low" };
+    if (major >= 2.5) return { thinkingBudget: isPro ? 2048 : 1024 };
     return null;
   }
   if (major >= 3) {

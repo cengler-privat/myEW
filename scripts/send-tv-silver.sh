@@ -242,7 +242,7 @@ PY
 # 5. An Cloudflare Worker POST /analyze-live (Hybrid: 15m+1h Screenshots + 6x Live-OHLC) senden
 # ---------------------------------------------------------------------------
 HTTP_CODE="$(
-  curl -sS --max-time 90 \
+  curl -sS --max-time 140 \
     -o "$RESPONSE_JSON" \
     -w "%{http_code}" \
     -X POST "$EW_WORKER_URL/analyze-live" \
