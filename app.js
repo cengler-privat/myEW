@@ -1405,6 +1405,38 @@ function renderMarketInfoBlock() {
 
 const MT5_ACTIVE_REFRESH_MS = 30_000;
 const MT5_FOLLOWUP_MS = 12_000;
+const MT5_OFFLINE_THRESHOLD_MS = 120_000;
+
+function formatMt5SyncStamp(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return formatTimeHms(d);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}.${mm}. ${hh}:${min}`;
+}
+
+function checkMt5OfflineNotification(data) {
+  const updatedMs = data?.updatedAt ? Date.parse(data.updatedAt) : 0;
+  const isOffline = Boolean(data?.connected && updatedMs && Date.now() - updatedMs > MT5_OFFLINE_THRESHOLD_MS);
+  if (!isOffline) {
+    state.mt5OfflineWarned = false;
+    return;
+  }
+  if (!state.mt5OfflineWarned) {
+    state.mt5OfflineWarned = true;
+    const stamp = formatMt5SyncStamp(data.updatedAt) || "unbekannt";
+    showToast(`⚠️ MT5 offline (Stand ${stamp}) – Läuft MetaTrader 5 & Algo-Trading?`, "err");
+  }
+}
 
 function getMt5RingDelayStyle() {
   if (!state.mt5CycleStartedAt) return "";
@@ -1444,8 +1476,11 @@ async function syncMt5State(requestFresh = false) {
       state.mt5State = data;
       renderMt5PositionsBar();
       updateEwChartOverlays();
+      if (!requestFresh) {
+        checkMt5OfflineNotification(data);
+      }
     }
-    // Kurz nach dem 5s-MT5-Ping die frisch gepushten Live-Werte aus dem Worker-RAM abholen (0 KV-Writes)
+    // Kurz nach dem 30s-MT5-Ping die frisch gepushten Live-Werte aus dem Worker-RAM abholen (0 KV-Writes)
     if (requestFresh) {
       const t1 = setTimeout(() => {
         state.mt5Refreshing = false;
@@ -1875,7 +1910,12 @@ function renderMt5PositionsBar() {
   const allOrders = Array.isArray(mt.orders) ? mt.orders : [];
   const liveAcc = estimateLiveMt5Account(mt);
   const estPrefix = liveAcc.isEstimated ? "~" : "";
-  const ageStr = mt.updatedAt ? formatTimeHms(mt.updatedAt) : "";
+  const ageStr = mt.updatedAt ? formatMt5SyncStamp(mt.updatedAt) : "";
+  const updatedMs = mt.updatedAt ? Date.parse(mt.updatedAt) : 0;
+  const isOffline = Boolean(updatedMs && Date.now() - updatedMs > MT5_OFFLINE_THRESHOLD_MS);
+  const offlineBannerHtml = isOffline
+    ? `<div class="mt5-offline-banner" role="status">⚠️ MT5 offline (Stand ${escapeHtml(ageStr || "unbekannt")}) – Bitte MetaTrader 5 auf dem Mac starten &amp; Algo-Trading aktivieren</div>`
+    : "";
   const estTitleAttr = liveAcc.isEstimated
     ? ` title="${escapeHtml(`Live-Hochrechnung aus aktuellem Kurs (${liveAcc.estimatedSymbols.join(", ")}) · MT5-Basis: ${ageStr || "unbekannt"}`)}"`
     : "";
@@ -1928,12 +1968,13 @@ function renderMt5PositionsBar() {
       <span class="mt5-kpi"><span class="mt5-kpi-label">Pos</span><strong class="mt5-kpi-val">${allPositions.length}${allOrders.length ? ` <span class="muted-sm">(+${allOrders.length} Ord)</span>` : ""}</strong></span>
       <span class="mt5-sync-age">
         <button type="button" class="mt5-csv-btn" data-mt5-csv="1" title="Positionen &amp; Pending Orders als CSV herunterladen" aria-label="MT5 CSV herunterladen">⬇ CSV</button>
-        <button type="button" class="mt5-ring-btn${document.hidden ? " paused" : ""}" data-mt5-refresh="1" style="${getMt5RingDelayStyle()}" title="Klicken für sofortiges MT5-Update (Auto-Update alle 30 s)" aria-label="MT5 aktualisieren">
+        <button type="button" class="mt5-ring-btn${document.hidden || isOffline ? " paused" : ""}${isOffline ? " is-offline" : ""}" data-mt5-refresh="1" style="${isOffline ? "" : getMt5RingDelayStyle()}" title="${escapeHtml(isOffline ? `MT5 offline (Stand ${ageStr || "unbekannt"}) – Klicken zum erneuten Prüfen` : "Klicken für sofortiges MT5-Update (Auto-Update alle 30 s)")}" aria-label="MT5 aktualisieren">
           <span class="mt5-ring-inner">${ageStr ? `MT5 ${escapeHtml(ageStr)}` : "MT5"}</span>
         </button>
       </span>
     </div>
     ${silverRowHtml}
+    ${offlineBannerHtml}
   `;
 
   // 3. Body: Positionen + Pending Orders gruppiert je Symbol (jedes Symbol einzeln einklappbar)
